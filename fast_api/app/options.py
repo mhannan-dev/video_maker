@@ -1,0 +1,96 @@
+"""Safe option lists for the local studio."""
+from pathlib import Path
+import asyncio
+import time
+import edge_tts
+import httpx
+import hashlib
+from pipeline.config import Settings
+from pipeline import media
+
+AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
+
+
+def bgm_files(root):
+    base = (Path(root) / "assets/bgm").resolve()
+    return sorted(p.name for p in base.glob("*") if p.is_file()
+        and p.suffix.lower() in AUDIO_EXTENSIONS and p.resolve().parent == base)
+
+
+class OptionService:
+    def __init__(self, root, fake=False):
+        self.root, self.fake = Path(root), fake
+        self.cached_voices, self.expires_at = None, 0
+        self.eleven_voices, self.eleven_expires, self.eleven_key = [], 0, None
+
+    async def elevenlabs_voices(self, settings):
+        digest = hashlib.sha256(settings.elevenlabs_api_key.encode()).hexdigest()
+        if self.eleven_key != digest or time.monotonic() >= self.eleven_expires:
+            self.eleven_key = digest
+            self.eleven_voices = []
+            if settings.elevenlabs_api_key and not self.fake:
+                try:
+                    async with httpx.AsyncClient(timeout=5) as client:
+                        result = await client.get("https://api.elevenlabs.io/v2/voices",
+                            headers={"xi-api-key":settings.elevenlabs_api_key}, params={"page_size":100})
+                        result.raise_for_status()
+                        self.eleven_voices = [{"name":voice["voice_id"], "label":voice["name"],
+                            "locale":voice.get("labels",{}).get("language","Multilingual"),
+                            "gender":voice.get("labels",{}).get("gender","Unknown")}
+                            for voice in result.json().get("voices",[])]
+                except Exception:
+                    pass  # Never return provider exception details that may contain credentials.
+            self.eleven_expires = time.monotonic() + (86400 if self.eleven_voices else 30)
+        return self.eleven_voices or [{"name":settings.elevenlabs_voice_id,
+            "label":"Configured ElevenLabs voice", "locale":"Multilingual", "gender":"Unknown"}]
+
+    def settings(self):
+        return Settings.load(self.root / ".env")
+
+    async def options(self):
+        settings = self.settings()
+        if self.cached_voices is None or time.monotonic() >= self.expires_at:
+            try:
+                if self.fake:
+                    raise ConnectionError("Offline demo mode")
+                result = await asyncio.wait_for(edge_tts.list_voices(), timeout=5)
+                self.cached_voices = [{"name": voice["ShortName"], "locale": voice["Locale"],
+                                       "gender": voice["Gender"]} for voice in result]
+                if not self.cached_voices:
+                    raise ValueError("Empty voice list")
+            except Exception:
+                self.cached_voices = [{"name":settings.tts_voice,
+                    "locale":"-".join(settings.tts_voice.split("-")[:2]), "gender":"Unknown"}]
+            self.expires_at = time.monotonic() + 86400
+        files = bgm_files(self.root)
+        eleven_voices = await self.elevenlabs_voices(settings)
+        music = Path(settings.bgm_file).name if settings.bgm_file and Path(settings.bgm_file).name in files else "random"
+        return {"voices":self.cached_voices, "bgm_files":files, "duration_presets":[10,15,20,30,60],
+            "resolution_presets":[{"value":"720p","label":"HD · 720p"},
+                                  {"value":"1440p","label":"2K · 1440p"}],
+            "defaults":{"duration":settings.target_duration, "format":settings.video_format,
+                        "voice":settings.elevenlabs_voice_id if settings.tts_provider=="elevenlabs" else settings.tts_voice,
+                        "tts_provider":settings.tts_provider, "bgm":"none" if settings.bgm_disabled else music,
+                        "resolution":"720p"},
+            "tts_providers":[
+                {"id":"edge", "label":"Microsoft Edge TTS", "configured":True,
+                 "default_voice":settings.tts_voice, "voices":self.cached_voices},
+                {"id":"elevenlabs", "label":"ElevenLabs", "configured":bool(settings.elevenlabs_api_key),
+                 "default_voice":settings.elevenlabs_voice_id, "voices":eleven_voices}],
+            "fake_mode":self.fake}
+
+    def status(self):
+        settings = self.settings()
+        ffmpeg = media.ffmpeg_available()
+        return [
+            {"name":"DeepSeek", "ok":bool(settings.deepseek_api_key), "hint":"Set DEEPSEEK_API_KEY in .env", "required":True},
+            {"name":"Stock footage", "ok":bool(settings.pexels_api_key or settings.pixabay_api_key),
+             "hint":"Set PEXELS_API_KEY or PIXABAY_API_KEY in .env", "required":True},
+            {"name":"FFmpeg subtitles", "ok":ffmpeg and media.has_subtitles_filter(),
+             "hint":"Install FFmpeg with the subtitles filter (libass) and add its bin directory to PATH", "required":True},
+            {"name":"ffprobe", "ok":media.ffprobe_available(), "hint":"Add ffprobe to PATH alongside FFmpeg", "required":True},
+            {"name":"Background music", "ok":bool(bgm_files(self.root)),
+             "hint":"Add licensed audio to assets/bgm/ or choose no music", "required":False},
+            {"name":"ElevenLabs", "ok":bool(settings.elevenlabs_api_key),
+             "hint":"Set ELEVENLABS_API_KEY in .env to use ElevenLabs voices", "required":settings.tts_provider=="elevenlabs"},
+        ]

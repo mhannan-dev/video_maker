@@ -1,0 +1,114 @@
+"""Unit tests for pipeline.config."""
+
+from __future__ import annotations
+
+from dataclasses import fields
+import logging
+from pathlib import Path
+import pytest
+
+from pipeline.config import SecretFilter, Settings, redact
+from pipeline.paths import PROJECT_ROOT
+
+
+@pytest.mark.parametrize("value,expected", [("true", True), ("1", True), ("false", False), ("0", False)])
+def test_bgm_disabled_environment(value, expected):
+    assert Settings.load(None, environ={"BGM_DISABLED": value}).bgm_disabled is expected
+
+
+def test_defaults_and_resolution(tmp_path):
+    settings = Settings.load(tmp_path / "missing.env", {}, {})
+    assert settings == Settings()
+    assert settings.resolution == (1920, 1080)
+    assert Settings(video_format="vertical").resolution == (1080, 1920)
+    assert Settings(output_resolution="720p").resolution == (1280, 720)
+    assert Settings(output_resolution="1440p").resolution == (2560, 1440)
+    assert Settings(video_format="vertical", output_resolution="720p").resolution == (720, 1280)
+    assert Settings(video_format="vertical", output_resolution="1440p").resolution == (1440, 2560)
+
+
+def test_precedence_defaults_dotenv_environ_cli(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "DEEPSEEK_API_KEY=from-dotenv",
+                "PEXELS_API_KEY=pexels-dotenv",
+                "TARGET_DURATION=90",
+                "BGM_VOLUME=0.25",
+                "VIDEO_FORMAT=vertical",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    environ = {
+        "PEXELS_API_KEY": "pexels-environ",
+        "TARGET_DURATION": "120",
+        "LANGUAGE": "Spanish",
+    }
+    overrides = {"target_duration": 45, "video_format": None}
+    settings = Settings.load(env_file, overrides, environ)
+    assert settings.deepseek_api_key == "from-dotenv"
+    assert settings.pexels_api_key == "pexels-environ"
+    assert settings.target_duration == 45
+    assert settings.bgm_volume == pytest.approx(0.25)
+    assert settings.video_format == "vertical"
+    assert settings.language == "Spanish"
+
+
+def test_env_example_matches_all_settings_fields():
+    env_example = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+    keys = {
+        line.split("=", 1)[0].strip()
+        for line in env_example.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    database_keys = {"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "DB_PORT"}
+    assert keys - database_keys == {f.name.upper() for f in fields(Settings)}
+    assert database_keys <= keys
+    assert any(line.strip().startswith("# DATABASE_URL=") for line in env_example.splitlines())
+
+
+def test_invalid_values_raise():
+    with pytest.raises(ValueError, match="TARGET_DURATION"):
+        Settings.load(None, None, {"TARGET_DURATION": "bad"})
+    with pytest.raises(ValueError, match="VIDEO_FORMAT"):
+        Settings(video_format="square")
+    with pytest.raises(ValueError, match="OUTPUT_RESOLUTION"):
+        Settings(output_resolution="4k")
+    with pytest.raises(ValueError, match="TTS_PROVIDER"):
+        Settings(tts_provider="polly")
+
+
+def test_elevenlabs_alias_and_redaction(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("ELEVELLABS_API_KEY=el-alias-secret\nTTS_PROVIDER=elevenlabs\n", encoding="utf-8")
+    settings = Settings.load(env_file, {}, {})
+    assert settings.tts_provider == "elevenlabs"
+    assert settings.elevenlabs_api_key == "el-alias-secret"
+    assert redact("Header el-alias-secret leaked") == "Header [REDACTED] leaked"
+
+
+def test_secret_redaction_in_text_and_logs():
+    Settings(deepseek_api_key="sk-secret-value-123", pexels_api_key="px-secret-456")
+    assert redact("Error with sk-secret-value-123 and px-secret-456") == (
+        "Error with [REDACTED] and [REDACTED]"
+    )
+
+    records: list[str] = []
+
+    class CaptureHandler(logging.Handler):
+        def emit(self, record):
+            records.append(self.format(record))
+
+    logger = logging.getLogger("test_config_redaction")
+    logger.handlers.clear()
+    logger.propagate = False
+    handler = CaptureHandler()
+    handler.addFilter(SecretFilter())
+    logger.addHandler(handler)
+    logger.error("Auth failed using %s", "sk-secret-value-123")
+
+    assert records
+    assert "sk-secret-value-123" not in records[0]
+    assert "[REDACTED]" in records[0]

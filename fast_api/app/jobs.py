@@ -1,0 +1,311 @@
+"""Database-backed job records and safe discovery of CLI workspaces."""
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+import threading
+
+from sqlalchemy import delete, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from pipeline.config import Settings, redact
+from pipeline.workspace import Workspace, read_json
+from .db import JobRecord, JobSourceRecord, persist_job_record
+
+STEPS = ("script", "broll", "voiceover", "subtitles", "render")
+JOB_ID = re.compile(r"^\d{8}-\d{6}_[a-z0-9-]+(_\d+)?$")
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def scrub(value):
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {str(key): scrub(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [scrub(item) for item in value]
+    return value
+
+
+def _parse_timestamp(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def _timestamp_string(value):
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+@dataclass
+class Job:
+    id: str
+    topic: str
+    options: dict
+    status: str = "queued"
+    steps: dict = field(default_factory=lambda: dict.fromkeys(STEPS, "pending"))
+    attempts: list = field(default_factory=list)
+    error: str | None = None
+    failed_step: str | None = None
+    output_file: str | None = None
+    created_at: str = field(default_factory=now)
+    updated_at: str = field(default_factory=now)
+    title: str | None = None
+    source: str = "ui"
+    resumable: bool = True
+    queue_generation: int = 1
+
+    def public(self):
+        return scrub(asdict(self))
+
+
+class JobStore:
+    def __init__(self, project_root, engine: Engine):
+        self.root = Path(project_root).resolve()
+        self.base = (self.root / "assets/temp").resolve()
+        self.base.mkdir(parents=True, exist_ok=True)
+        self.engine = engine
+        self.lock = threading.RLock()
+        Settings.load(self.root / ".env")  # Register pipeline keys before persisted text is read.
+
+    def _workspace_directory(self, job_id):
+        if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+            raise KeyError("Unknown job")
+        directory = (self.base / job_id).resolve()
+        if directory.parent != self.base:
+            raise KeyError("Unknown job")
+        return directory
+
+    def workspace(self, job_id):
+        directory = self._workspace_directory(job_id)
+        if not directory.is_dir():
+            raise KeyError("Unknown job")
+        return Workspace(directory)
+
+    def _values(self, job):
+        clean = Job(**job.public())
+        values = clean.public()
+        values["created_at"] = _parse_timestamp(clean.created_at)
+        values["updated_at"] = _parse_timestamp(clean.updated_at)
+        return clean, values
+
+    @staticmethod
+    def _from_record(record):
+        return Job(
+            id=record.id,
+            topic=record.topic,
+            title=record.title,
+            options=deepcopy(record.options),
+            status=record.status,
+            steps=deepcopy(record.steps),
+            attempts=deepcopy(record.attempts),
+            error=record.error,
+            failed_step=record.failed_step,
+            output_file=record.output_file,
+            created_at=_timestamp_string(record.created_at),
+            updated_at=_timestamp_string(record.updated_at),
+            source=record.source,
+            resumable=record.resumable,
+            queue_generation=record.queue_generation,
+        )
+
+    def save(self, job):
+        with self.lock:
+            self._workspace_directory(job.id)
+            clean, values = self._values(job)
+            persist_job_record(self.engine, values)
+            return deepcopy(clean)
+
+    def create(self, topic, options):
+        with self.lock:
+            workspace = Workspace.create(self.base, redact(topic))
+            job = Job(id=workspace.root.name, topic=redact(topic), options=scrub(options))
+            return self.save(job)
+
+    def _discover(self, workspace):
+        try:
+            script = read_json(workspace.script)
+        except (OSError, ValueError):
+            script = {}
+        if not isinstance(script, dict):
+            script = {}
+        title = script.get("title") if isinstance(script.get("title"), str) else None
+        settings = Settings.load(self.root / ".env")
+        output = workspace.output_path(self.root / "output")
+        created = datetime.fromtimestamp(workspace.root.stat().st_ctime, timezone.utc).isoformat()
+        return Job(
+            id=workspace.root.name,
+            topic=title or workspace.root.name.split("_", 1)[-1],
+            title=title,
+            options={
+                "duration":settings.target_duration,
+                "format":settings.video_format,
+                "voice":settings.elevenlabs_voice_id if settings.tts_provider == "elevenlabs" else settings.tts_voice,
+                "language":settings.language,
+                "tts_provider":settings.tts_provider,
+                "elevenlabs_model_id":settings.elevenlabs_model_id,
+                "bgm":"none" if settings.bgm_disabled else "random",
+            },
+            status="succeeded" if output.is_file() else "interrupted",
+            steps={step:"done" if workspace.done(step, self.root / "output") else "pending" for step in STEPS},
+            output_file=output.name if output.is_file() else None,
+            source="cli",
+            resumable=bool(title and workspace.done("script")),
+            created_at=created,
+            updated_at=created,
+        )
+
+    def _manifest_job(self, workspace):
+        try:
+            data = scrub(read_json(workspace.path("job.json")))
+            if not isinstance(data, dict) or data.get("id") != workspace.root.name:
+                return None
+            job = Job(**data)
+            if not isinstance(job.options, dict) or not isinstance(job.steps, dict) or not isinstance(job.attempts, list):
+                return None
+            return job
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
+    def _insert_imported(self, job):
+        clean, values = self._values(job)
+        inserted = persist_job_record(self.engine, values, insert_only=True)
+        if inserted and clean.steps.get("broll") in {"done", "skipped"}:
+            self._refresh_sources(clean.id)
+        return inserted
+
+    def import_files(self):
+        imported = 0
+        with self.lock:
+            for directory in self.base.iterdir():
+                if not directory.is_dir():
+                    continue
+                try:
+                    workspace = self.workspace(directory.name)
+                except KeyError:
+                    continue
+                if not workspace.path("job.json").is_file():
+                    continue
+                job = self._manifest_job(workspace)
+                if job is not None and self._insert_imported(job):
+                    imported += 1
+        return imported
+
+    def _refresh_sources(self, job_id):
+        try:
+            workspace = self.workspace(job_id)
+            records = read_json(workspace.sources)
+        except (KeyError, OSError, ValueError):
+            return
+        if isinstance(records, list):
+            self.replace_sources(job_id, records)
+
+    def replace_sources(self, job_id, records):
+        self._workspace_directory(job_id)
+        rows = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            rows.append({
+                "job_id":job_id,
+                "scene":record.get("scene_index", record.get("scene")),
+                "provider":record.get("provider", ""),
+                "video_id":str(record.get("video_id", "")),
+                "page_url":record.get("page_url", ""),
+                "author":record.get("author", ""),
+                "keyword":record.get("keyword", ""),
+                "file":record.get("file"),
+                "license_url":record.get("license_url"),
+            })
+        if any(not isinstance(row["scene"], int) for row in rows):
+            raise ValueError("Source records must include an integer scene index")
+        with self.lock, self.engine.begin() as connection:
+            connection.execute(delete(JobSourceRecord).where(JobSourceRecord.job_id == job_id))
+            if rows:
+                connection.execute(JobSourceRecord.__table__.insert(), rows)
+
+    def sources(self, job_id):
+        self._workspace_directory(job_id)
+        with Session(self.engine) as session:
+            records = session.scalars(
+                select(JobSourceRecord).where(JobSourceRecord.job_id == job_id)
+                .order_by(JobSourceRecord.scene)
+            ).all()
+        return [{
+            "scene_index":record.scene,
+            "provider":record.provider,
+            "video_id":record.video_id,
+            "page_url":record.page_url,
+            "author":record.author,
+            "keyword":record.keyword,
+            **({"file":record.file} if record.file is not None else {}),
+            **({"license_url":record.license_url} if record.license_url is not None else {}),
+        } for record in records]
+
+    def get(self, job_id):
+        with self.lock:
+            directory = self._workspace_directory(job_id)
+            with Session(self.engine) as session:
+                record = session.get(JobRecord, job_id)
+            if record is not None:
+                job = self._from_record(record)
+                if job.source == "cli" and directory.is_dir():
+                    discovered = self._discover(Workspace(directory))
+                    discovered.queue_generation = job.queue_generation
+                    job = self.save(discovered)
+                    if job.steps.get("broll") in {"done", "skipped"}:
+                        self._refresh_sources(job.id)
+                return deepcopy(job)
+
+            if not directory.is_dir():
+                raise KeyError("Unknown job")
+            workspace = Workspace(directory)
+            if workspace.path("job.json").is_file():
+                manifest = self._manifest_job(workspace)
+                if manifest is None:
+                    raise KeyError("Unknown job")
+                self._insert_imported(manifest)
+                with Session(self.engine) as session:
+                    record = session.get(JobRecord, job_id)
+                if record is not None:
+                    return self._from_record(record)
+            discovered = self._discover(workspace)
+            saved = self.save(discovered)
+            if saved.steps.get("broll") in {"done", "skipped"}:
+                self._refresh_sources(saved.id)
+            return saved
+
+    def list(self):
+        with self.lock:
+            for directory in self.base.iterdir():
+                if not directory.is_dir():
+                    continue
+                try:
+                    self.get(directory.name)
+                except (KeyError, ValueError, OSError):
+                    continue
+            with Session(self.engine) as session:
+                records = session.scalars(
+                    select(JobRecord).order_by(JobRecord.created_at.desc(), JobRecord.id.desc())
+                ).all()
+            return [self._from_record(record) for record in records]
+
+    def recover(self):
+        with self.lock:
+            with Session(self.engine) as session:
+                records = session.scalars(
+                    select(JobRecord).where(JobRecord.status.in_(("queued", "running")))
+                ).all()
+                jobs = [self._from_record(record) for record in records]
+            for job in jobs:
+                job.status = "interrupted"
+                job.updated_at = now()
+                if job.attempts and job.attempts[-1].get("ended_at") is None:
+                    job.attempts[-1]["ended_at"] = now()
+                self.save(job)

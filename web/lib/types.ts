@@ -1,0 +1,25 @@
+export const STEPS = ["script", "broll", "voiceover", "subtitles", "render"] as const;
+export type Step = typeof STEPS[number];
+export type StepState = "pending" | "running" | "done" | "skipped" | "failed";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type VideoFormat = "landscape" | "vertical";
+export type VideoResolution = "720p"|"1440p";
+export type TTSProvider = "edge"|"elevenlabs";
+export interface Voice {name:string; label?:string; locale:string; gender:string}
+export interface JobOptions {duration:number; format:VideoFormat; resolution?:string; voice:string; language:string; bgm:string; tts_provider?:TTSProvider; demo_mode?:boolean}
+export interface NewJob {topic:string; duration:number; format:VideoFormat; resolution:VideoResolution; voice?:string; bgm:string; tts_provider?:TTSProvider}
+export interface Job {
+  id:string; topic:string; title:string|null; options:JobOptions; status:JobStatus;
+  steps:Record<Step,StepState>; attempts:{started_at:string; ended_at:string|null; exit_code:number|null}[];
+  error:string|null; failed_step:string|null; output_file:string|null;
+  created_at:string; updated_at:string; source:"ui"|"cli"; resumable:boolean;
+  queue_position:number|null; log?:string[];
+}
+export interface StudioOptions {
+  voices:Voice[]; bgm_files:string[]; duration_presets:number[];
+  resolution_presets:{value:VideoResolution; label:string}[];
+  defaults:{duration:number; format:VideoFormat; resolution:VideoResolution; voice:string; bgm:string; tts_provider?:TTSProvider}; fake_mode:boolean;
+  tts_providers?:{id:TTSProvider; label:string; configured:boolean; default_voice:string; voices:Voice[]}[];
+}
+export interface StatusItem {name:string; ok:boolean; hint:string; required:boolean}
+export interface Source {scene_index:number; provider:string; video_id:string; page_url:string; author:string; keyword:string; license_url?:string}

@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.uv-cache/
+.pip-cache/
+.tools/
+web/node_modules/
+web/.next/
+web/playwright-report/
+web/test-results/
+assets/temp/*
+!assets/temp/.gitkeep
+output/*
+!output/.gitkeep

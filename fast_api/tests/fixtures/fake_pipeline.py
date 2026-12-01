@@ -1,0 +1,81 @@
+"""Offline child CLI: deterministic stage artifacts, real log contract, tiny video."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import wave
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from pipeline.workspace import Workspace, atomic_write, write_json
+
+STEPS = ("script", "broll", "voiceover", "subtitles", "render")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("topic")
+    parser.add_argument("--resume", required=True, type=Path)
+    parser.add_argument("--duration", type=float, default=15)
+    parser.add_argument("--format", default="landscape")
+    parser.add_argument("--resolution", default="1080p")
+    parser.add_argument("--voice")
+    parser.add_argument("--tts-provider")
+    parser.add_argument("--elevenlabs-voice")
+    parser.add_argument("--language")
+    parser.add_argument("--bgm")
+    parser.add_argument("--no-bgm", action="store_true")
+    args = parser.parse_args()
+    workspace = Workspace(args.resume)
+    workspace.ensure_dirs()
+    output_dir = Path.cwd() / "output"
+    delay = float(os.environ.get("FAKE_STEP_DELAY", "0.12"))
+    child = None
+    if os.environ.get("FAKE_SPAWN_CHILD") == "1":
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+        atomic_write(workspace.path("grandchild.pid"), str(child.pid))
+    try:
+        for step in STEPS:
+            if workspace.done(step, output_dir):
+                print(f"INFO Skipping completed step {step}", file=sys.stderr, flush=True)
+                continue
+            print(f"INFO Starting step {step}", file=sys.stderr, flush=True)
+            time.sleep(delay)
+            if os.environ.get("FAKE_FAIL_STEP") == step:
+                error = os.environ.get("FAKE_ERROR_TEXT", "Requested fake failure")
+                print(f"ERROR Step {step} failed in workspace {workspace.root}: {error}", file=sys.stderr, flush=True)
+                return 1
+            if step == "script":
+                write_json(workspace.script, {"title": args.topic, "scenes": [
+                    {"narration": "This is an offline preview of your video.", "visual_keyword": "ocean waves"}]})
+            elif step == "broll":
+                shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.clip(1))
+                write_json(workspace.sources, [{"scene_index": 1, "provider": "demo", "video_id": "local",
+                    "page_url": "https://www.pexels.com/license/", "author": "Local test pattern", "keyword": "ocean waves",
+                    "license_url": "https://www.pexels.com/license/"}])
+            elif step == "voiceover":
+                atomic_write(workspace.audio(1), b"offline scene placeholder")
+                with wave.open(str(workspace.voiceover), "wb") as audio:
+                    audio.setnchannels(1)
+                    audio.setsampwidth(2)
+                    audio.setframerate(8000)
+                    audio.writeframes(b"\0\0" * 8000)
+                write_json(workspace.durations, [1.0])
+            elif step == "subtitles":
+                atomic_write(workspace.subtitles, "1\n00:00:00,000 --> 00:00:00,900\nOffline preview\n")
+            elif step == "render":
+                output_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.output_path(output_dir))
+            print(f"INFO Finished step {step}", file=sys.stderr, flush=True)
+        print(workspace.output_path(output_dir), flush=True)
+        return 0
+    finally:
+        if child is not None:
+            child.terminate()
+            child.wait()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

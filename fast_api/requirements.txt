@@ -1,0 +1,5 @@
+requests>=2.31,<3
+python-dotenv>=1,<2
+edge-tts>=7,<8
+openai-whisper>=20240930
+openai>=1,<3

@@ -1,0 +1,76 @@
+"""Unit tests for pipeline.workspace."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import pytest
+
+from pipeline.workspace import Workspace, atomic_output, atomic_write, read_json, slugify, write_json
+
+
+def test_slugify_and_workspace_layout(tmp_path):
+    assert slugify("How Volcanoes Form!!") == "how-volcanoes-form"
+    assert slugify("   ") == "video"
+
+    now = datetime(2026, 12, 1, 15, 30, 0)
+    ws = Workspace.create(tmp_path, "How Volcanoes Form!", now=now)
+    assert ws.root == tmp_path / "20261201-153000_how-volcanoes-form"
+    assert ws.path("clips").is_dir()
+    assert ws.path("audio").is_dir()
+    assert ws.path("render").is_dir()
+
+    ws2 = Workspace.create(tmp_path, "How Volcanoes Form!", now=now)
+    assert ws2.root == tmp_path / "20261201-153000_how-volcanoes-form_2"
+
+
+def test_atomic_write_and_done_checks(tmp_path):
+    ws = Workspace.create(tmp_path, "Topic", now=datetime(2026, 1, 1, 10, 0, 0))
+    assert not ws.done("script")
+    assert not ws.done("broll")
+    assert not ws.done("voiceover")
+    assert not ws.done("subtitles")
+
+    target = tmp_path / "sample.txt"
+    with pytest.raises(RuntimeError):
+        with atomic_output(target) as tmp:
+            tmp.write_text("partial", encoding="utf-8")
+            raise RuntimeError("boom")
+    assert not target.exists()
+    assert not list(tmp_path.glob("*.tmp*"))
+
+    write_json(
+        ws.script,
+        {
+            "title": "My Topic",
+            "scenes": [
+                {"narration": "One", "visual_keyword": "sky"},
+                {"narration": "Two", "visual_keyword": "sea"},
+            ],
+        },
+    )
+    assert read_json(ws.script)["title"] == "My Topic"
+    assert ws.done("script")
+    assert not ws.done("broll")
+
+    write_json(ws.sources, [{"scene": 1}, {"scene": 2}])
+    ws.clip(1).write_bytes(b"mp4")
+    assert not ws.done("broll")
+    ws.clip(2).write_bytes(b"mp4")
+    assert ws.done("broll")
+
+    ws.audio(1).write_bytes(b"mp3")
+    ws.audio(2).write_bytes(b"mp3")
+    ws.voiceover.write_bytes(b"wav")
+    write_json(ws.durations, [2.0, 3.0])
+    assert ws.done("voiceover")
+
+    atomic_write(ws.subtitles, "1\n00:00:00,000 --> 00:00:01,000\nHi\n")
+    assert ws.done("subtitles")
+
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+    assert not ws.done("render", out_dir)
+    out_file = ws.output_path(out_dir)
+    assert out_file.name == "20260101-100000_my-topic.mp4"
+    out_file.touch()
+    assert ws.done("render", out_dir)

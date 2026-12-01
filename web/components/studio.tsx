@@ -1,0 +1,90 @@
+"use client";
+import {useState} from "react";
+import Link from "next/link";
+import {api,FieldErrors,videoUrl} from "@/lib/api";
+import {STEPS,type Job,type JobStatus,type Source,type StudioOptions,type StatusItem,type TTSProvider,type VideoFormat,type VideoResolution} from "@/lib/types";
+import {Icon} from "./shell";
+
+export const stepLabels:Record<string,string>={script:"Script",broll:"B-roll footage",voiceover:"Voiceover",subtitles:"Subtitles",render:"Final render"};
+const statusLabels:Record<JobStatus,string>={queued:"Queued",running:"In progress",succeeded:"Completed",failed:"Failed",cancelled:"Cancelled",interrupted:"Interrupted"};
+export function Badge({status}:{status:JobStatus}){return <span className={`pill ${status}`}>{statusLabels[status]}</span>;}
+export function Intro({eyebrow,title,description,children}:{eyebrow:string;title:string;description:string;children?:React.ReactNode}){
+  return <div className="page-intro"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{children||<div className="intro-mark"><Icon name="spark" size={23}/></div>}</div>;
+}
+export function SetupWarning({items}:{items:StatusItem[]}){
+  const missing=items.filter(item=>item.required&&!item.ok);
+  return missing.length?<div className="warning" role="alert"><strong>A quick setup before your first video.</strong><ul>{missing.map(item=><li key={item.name}>{item.hint}</li>)}</ul><Link href="/setup">View setup checklist →</Link></div>:null;
+}
+export function NewVideoForm({options,status,onCreated}:{options:StudioOptions;status:StatusItem[];onCreated:(job:Job)=>void}){
+  const providers=options.tts_providers||[{id:"edge" as TTSProvider,label:"Microsoft Edge TTS",configured:true,default_voice:options.defaults.voice,voices:options.voices}];
+  const [provider,setProvider]=useState<TTSProvider>(options.defaults.tts_provider||"edge");
+  const selected=providers.find(item=>item.id===provider)||providers[0];
+  const [topic,setTopic]=useState("");
+  const [duration,setDuration]=useState(15);
+  const [format,setFormat]=useState<VideoFormat>(options.defaults.format);
+  const [resolution,setResolution]=useState<VideoResolution>(options.defaults.resolution);
+  const [voice,setVoice]=useState(options.defaults.voice);
+  const [bgm,setBgm]=useState(options.defaults.bgm);
+  const [errors,setErrors]=useState<Record<string,string>>({});
+  const [busy,setBusy]=useState(false);
+  async function submit(event:React.FormEvent){
+    event.preventDefault();
+    if(!topic.trim()){setErrors({topic:"Tell us what your video is about."});return;}
+    if(topic.trim().length>200){setErrors({topic:"Keep your topic within 200 characters."});return;}
+    setErrors({});setBusy(true);
+    try{const job=await api<Job>("/jobs",{method:"POST",body:JSON.stringify({topic:topic.trim(),duration,format,resolution,voice,bgm,tts_provider:provider})});onCreated(job);}
+    catch(error){setErrors(error instanceof FieldErrors?error.fields:{form:error instanceof Error?error.message:"Couldn't create the video."});}
+    finally{setBusy(false);}
+  }
+  return <>
+    {!options.fake_mode&&<SetupWarning items={status}/>}
+    {options.fake_mode&&<div className="demo-note"><span className="status-dot"/>Demo mode · Explore the full workflow with an offline sample. No API calls.</div>}
+    <div className="creation-grid"><form className="panel create-panel" onSubmit={submit} noValidate>
+      <div className="panel-heading"><div><h2>Make something worth watching</h2><p>You bring the idea. Your studio takes it from here.</p></div><span className="mini-number">01</span></div>
+      <div className="form-body">
+        <div className="field"><label htmlFor="topic">What&apos;s your video about? <span className="required-dot">*</span></label><textarea id="topic" placeholder="e.g. Why do we dream?" value={topic} onChange={event=>setTopic(event.target.value)} aria-invalid={!!errors.topic} aria-describedby="topic-help topic-error" rows={3}/><div className="field-meta"><span id="topic-help">A question, a story, a fresh perspective.</span><span className={topic.length>200?"error-text":""}>{topic.length}/200</span></div>{errors.topic&&<p id="topic-error" className="error-text" role="alert">{errors.topic}</p>}</div>
+        <fieldset className="field"><legend>How long should it be?</legend><div className="duration-options">{options.duration_presets.map(value=><label key={value} className={duration===value?"chosen":""}><input type="radio" name="duration" value={value} checked={duration===value} onChange={()=>setDuration(value)}/>{value}<span>sec</span></label>)}</div>{errors.duration&&<p className="error-text">{errors.duration}</p>}</fieldset>
+        <fieldset className="field"><legend>Choose your canvas</legend><div className="format-options">{(["landscape","vertical"] as const).map(value=><label key={value} className={format===value?"chosen":""}><input type="radio" name="format" value={value} checked={format===value} onChange={()=>setFormat(value)}/><span className={`format-icon ${value}`}/><div><strong>{value==="landscape"?"Landscape":"Vertical"}</strong><small>{value==="landscape"?"16:9 · YouTube & more":"9:16 · Shorts & Reels"}</small></div><span className="radio-dot"/></label>)}</div></fieldset>
+        <div className="field"><label htmlFor="resolution">Video resolution</label><select id="resolution" value={resolution} onChange={event=>setResolution(event.target.value as VideoResolution)}>{options.resolution_presets.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select><p className="field-hint">Higher resolution takes longer to render and creates a larger file.</p></div>
+        <div className="field-row"><div className="field"><label htmlFor="provider">Voice provider</label><select id="provider" value={provider} onChange={event=>{const id=event.target.value as TTSProvider;setProvider(id);setVoice(providers.find(item=>item.id===id)!.default_voice);}}>{providers.map(item=><option value={item.id} key={item.id}>{item.label}</option>)}</select>{errors.tts_provider&&<p className="error-text">{errors.tts_provider}</p>}</div><div className="field"><label htmlFor="voice">Narration voice</label><select id="voice" value={voice} onChange={event=>setVoice(event.target.value)}>{selected.voices.map(item=><option key={item.name} value={item.name}>{item.label||item.name.replace("Neural","")} · {item.locale}</option>)}</select>{errors.voice&&<p className="error-text">{errors.voice}</p>}</div></div>
+        {!selected.configured&&!options.fake_mode&&<p className="warning" role="alert">Add ELEVENLABS_API_KEY to .env to use ElevenLabs, then refresh this page.</p>}
+        <div className="field"><label htmlFor="bgm">Background music <span className="optional">OPTIONAL</span></label><select id="bgm" value={bgm} onChange={event=>setBgm(event.target.value)} aria-invalid={!!errors.bgm}><option value="random">Surprise me · Random track</option><option value="none">No music · Voiceover only</option>{options.bgm_files.map(file=><option value={file} key={file}>{file}</option>)}</select>{errors.bgm&&<p className="error-text" role="alert">{errors.bgm}</p>}<p className="field-hint">Music automatically softens while your narrator speaks.</p></div>
+        {errors.form&&<p className="error-text" role="alert">{errors.form}</p>}
+      </div><div className="form-footer"><span><Icon name="info" size={14}/>Your finished video stays local.</span><button className="primary" type="submit" disabled={busy||(!selected.configured&&!options.fake_mode)}>{busy?"Creating your project…":"Create video"}<Icon name="arrow" size={16}/></button></div>
+    </form><aside className="creative-aside"><div className="preview-caption"><span className="eyebrow">FROM IDEA TO FRAME</span><span className="small muted">A little inspiration</span></div><div className={`idea-poster ${format}`} aria-hidden="true"><div className="poster-orbit one"/><div className="poster-orbit two"/><div className="poster-top"><span>FRAME ORIGINAL</span><span>{format==="vertical"?"9:16":"16:9"}</span></div><div className="poster-title">{topic.trim()||"Small ideas.\nBig perspectives."}</div><div className="poster-bottom"><span>YOUR NEXT STORY</span><Icon name="play" size={17}/></div></div><div className="workflow-guide"><h3>One idea. Five simple steps.</h3><p>A complete video, without the timeline.</p><ol>{STEPS.map((step,index)=><li key={step}><span>{String(index+1).padStart(2,"0")}</span><div><strong>{stepLabels[step]}</strong><small>{["An original story, written for your topic","Footage that brings the story to life","Your chosen voice sets the tone","Easy to follow, word by word","Everything comes together"][index]}</small></div></li>)}</ol></div></aside></div>
+  </>;
+}
+
+export function HistoryTable({jobs,compact=false}:{jobs:Job[];compact?:boolean}){
+  const [filter,setFilter]=useState("all");
+  const shown=jobs.filter(job=>filter==="all"||job.status===filter);
+  return <section className="panel"><div className="panel-heading"><div><h2>{compact?"Your recent projects":"All projects"} <span className="count-label">{jobs.length}</span></h2>{!compact&&<p>Every story you&apos;ve started, all in one place.</p>}</div>{compact?<Link className="text-link" href="/jobs">View history <Icon name="arrow" size={14}/></Link>:<select className="filter-select" aria-label="Filter by status" value={filter} onChange={event=>setFilter(event.target.value)}><option value="all">All statuses</option>{Object.entries(statusLabels).map(([key,label])=><option value={key} key={key}>{label}</option>)}</select>}</div>
+    {shown.length?<div className="table-wrap"><table className="history-table"><thead><tr><th>PROJECT</th><th>DURATION</th><th>FORMAT</th><th>STATUS</th><th>CREATED</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{shown.slice(0,compact?5:undefined).map(job=><tr key={job.id}><td><Link className="project-title" href={`/jobs/${job.id}`}><span className="project-thumb"><Icon name="play" size={15}/></span><span>{job.title||job.topic}{job.source==="cli"&&<small className="cli-tag">CLI run</small>}</span></Link></td><td>{job.options.duration}s</td><td><span className="format-table">{job.options.format==="vertical"?"9:16":"16:9"}</span></td><td><Badge status={job.status}/></td><td className="date-cell">{new Date(job.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</td><td><Link href={`/jobs/${job.id}`} aria-label={`Open ${job.topic}`}><Icon name="chevron" size={15}/></Link></td></tr>)}</tbody></table></div>:<div className="empty"><div className="empty-icon"><Icon name="play" size={24}/></div><h3>{jobs.length?"No projects with this status":"Your first story starts here"}</h3><p>{jobs.length?"Try another filter to find your projects.":"Create a video above. Your projects will appear here."}</p></div>}
+  </section>;
+}
+
+export function JobView({job,sources,onAction}:{job:Job;sources:Source[];onAction:(action:"cancel"|"resume")=>Promise<void>}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const active=job.status==="queued"||job.status==="running";
+  const stopped=["failed","cancelled","interrupted"].includes(job.status);
+  const completed=STEPS.filter(step=>job.steps[step]==="done"||job.steps[step]==="skipped").length;
+  async function action(name:"cancel"|"resume"){
+    if(name==="cancel"&&!window.confirm("Cancel this video? Completed steps will be kept so you can resume.")) return;
+    setError("");setBusy(true);
+    try{await onAction(name);}catch(error){setError(error instanceof Error?error.message:"Action failed. Please try again.");}finally{setBusy(false);}
+  }
+  return <><Link className="back-link" href="/jobs">← Back to projects</Link><Intro eyebrow="YOUR VIDEO PROJECT" title={job.title||job.topic} description={`${job.options.duration} second target · ${job.options.format} · ${job.options.resolution||"1080p"} · ${job.options.tts_provider==="elevenlabs"?"ElevenLabs":"Edge TTS"}`}><div className="actions"><Badge status={job.status}/>{active?<button className="danger" disabled={busy} onClick={()=>action("cancel")}>Cancel</button>:job.status!=="succeeded"&&<button className="primary" disabled={busy||!job.resumable} onClick={()=>action("resume")}>Resume<Icon name="arrow" size={15}/></button>}</div></Intro>
+    {error&&<p className="warning" role="alert">{error}</p>}
+    {!job.resumable&&job.status!=="succeeded"&&<p className="warning">This CLI run has no saved script to resume. Start a new video with the same topic.</p>}
+    <section className="panel progress-panel"><div className="panel-heading"><div><h2>{job.status==="succeeded"?"Your story is ready":"Bringing your story to life"}</h2><p>{job.status==="queued"?`In the queue${job.queue_position?` · Position ${job.queue_position}`:""}. Your studio makes one video at a time.`:`${completed} of 5 steps complete`}</p></div><span className="progress-number">{Math.round(completed/5*100)}<small>%</small></span></div><div className="progress-track"><span style={{width:`${completed/5*100}%`}}/></div><ol className="step-list">{STEPS.map((step,index)=><li key={step} className={`step ${job.steps[step]}`}><span className="step-number">{["done","skipped"].includes(job.steps[step])?<Icon name="check" size={16}/>:index+1}</span><strong>{stepLabels[step]}</strong><small>{job.steps[step]}</small></li>)}</ol></section>
+    {stopped&&<div className="warning section-spacer" role="alert"><strong>{job.failed_step?`Stopped at ${stepLabels[job.failed_step]||job.failed_step}`:job.status==="cancelled"?"This attempt was cancelled":"This attempt was interrupted"}</strong><p>{job.error||"Resume to reuse completed steps. The project log below shows where this attempt stopped."}</p></div>}
+    {job.status==="succeeded"&&<section className="panel section-spacer"><div className="panel-heading"><div><h2>The finished frame</h2><p>Take a moment to watch, then make it yours.</p></div><a className="secondary" href={videoUrl(job.id,true)} download><Icon name="download" size={15}/>Download MP4</a></div><div className="player-surround"><video aria-label="Finished video" className={`video-player ${job.options.format}`} controls playsInline preload="metadata" src={videoUrl(job.id)}/></div></section>}
+    <section className="panel section-spacer"><div className="panel-heading"><div><h2>Behind the footage</h2><p>Sources and licences for every scene.</p></div><span className="count-label">{sources.length} {sources.length===1?"clip":"clips"}</span></div>{sources.length?<div className="table-wrap"><table className="sources-table"><thead><tr><th>SCENE</th><th>PROVIDER</th><th>CREATOR</th><th>VISUAL KEYWORD</th><th>SOURCE</th></tr></thead><tbody>{sources.map((source,index)=><tr key={index}><td>{String(source.scene_index).padStart(2,"0")}</td><td className="capitalize">{source.provider}</td><td>{source.author||"—"}</td><td>{source.keyword}</td><td>{/^https?:\/\//.test(source.page_url)&&<a className="text-link" href={source.page_url} target="_blank" rel="noopener">View clip ↗</a>}{source.license_url&&/^https?:\/\//.test(source.license_url)&&<a className="licence-link" href={source.license_url} target="_blank" rel="noopener">Licence</a>}</td></tr>)}</tbody></table></div>:<p className="empty">Source records appear after the footage step.</p>}</section>
+    <details className="panel section-spacer log-panel" open={stopped}><summary>Project log <span className="muted small">Recent activity · last 200 lines</span></summary><pre>{job.log?.length?job.log.join("\n"):"Waiting for the first step…"}</pre></details>
+  </>;
+}
+
+export function SetupList({items}:{items:StatusItem[]}){
+  const ready=items.filter(item=>item.ok).length;
+  return <section className="panel"><div className="panel-heading"><div><h2>Your studio checklist</h2><p>A few essentials for your next video.</p></div><span className="count-label">{ready}/{items.length} ready</span></div><div className="setup-list">{items.map(item=><div className="setup-item" key={item.name}><span className={`setup-icon ${item.ok?"ready":"missing"}`}><Icon name={item.ok?"check":"info"}/></span><div><h3>{item.name}{!item.required&&<span className="optional">OPTIONAL</span>}</h3><p>{item.hint}</p></div><span className={`pill ${item.ok?"succeeded":"queued"}`}>{item.ok?"Ready":"Missing"}</span></div>)}</div><p className="setup-footer"><Icon name="info" size={15}/>Credentials stay in your local .env file. Their values are never shown here.</p></section>;
+}

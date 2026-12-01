@@ -1,0 +1,33 @@
+import type {Job} from "./types";
+
+export class ApiUnreachable extends Error {
+  constructor(){super("Backend not running — start it with .\\run.ps1"); this.name="ApiUnreachable";}
+}
+export class FieldErrors extends Error {
+  constructor(public fields:Record<string,string>){super("Please check the highlighted fields."); this.name="FieldErrors";}
+}
+export class ActionError extends Error {
+  constructor(message:string,public status:number){super(message); this.name="ActionError";}
+}
+export async function api<T>(path:string, init:RequestInit={}):Promise<T>{
+  let response:Response;
+  try {response=await fetch(`/api${path}`,{...init,headers:{"Content-Type":"application/json",...init.headers}});}
+  catch {throw new ApiUnreachable();}
+  if(response.status>=500) throw new ApiUnreachable();
+  const body=await response.json().catch(()=>null);
+  if(response.status===422){
+    const fields:Record<string,string>={};
+    for(const error of body?.detail || []) fields[String(error.loc?.at(-1)||"form")]=error.msg;
+    throw new FieldErrors(fields);
+  }
+  if(!response.ok) throw new ActionError(typeof body?.detail==="string"?body.detail:"The request could not be completed.",response.status);
+  return body as T;
+}
+export const activeRefresh=(value?:Job|Job[])=>{
+  // SWR creates its first polling timer before the initial fetch resolves.
+  // Returning zero for that loading state prevents the timer from ever starting.
+  if(value===undefined)return 2000;
+  const jobs=value?(Array.isArray(value)?value:[value]):[];
+  return jobs.some(job=>job.status==="queued"||job.status==="running")?2000:0;
+};
+export const videoUrl=(id:string,download=false)=>`/api/jobs/${encodeURIComponent(id)}/video${download?"?download=1":""}`;
