@@ -16,6 +16,8 @@ _INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retent
 _FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
 _SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key")
 _OUTPUT_RESOLUTIONS = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)}
+FRAME_RATES = (24, 25, 30, 60)
+_FRAME_RATE_ERROR = "FRAME_RATE must be one of 24, 25, 30, 60, got {!r}"
 
 
 def register_secrets(secrets: Iterable[str]) -> None:
@@ -55,7 +57,7 @@ class SecretFilter(logging.Filter):
 def _coerce_value(field_name: str, raw: Any) -> Any:
     if raw is None:
         return None
-    if field_name in {"bgm_disabled", "subtitles_enabled"}:
+    if field_name in {"bgm_disabled", "subtitles_enabled", "voiceover_enabled"}:
         if isinstance(raw, bool):
             return raw
         value = str(raw).strip().lower()
@@ -64,6 +66,17 @@ def _coerce_value(field_name: str, raw: Any) -> Any:
         if value in {"0", "false", "no", "off", ""}:
             return False
         raise ValueError(f"{field_name.upper()} must be true or false")
+    if field_name == "frame_rate":
+        if isinstance(raw, bool):
+            raise ValueError(_FRAME_RATE_ERROR.format(raw))
+        if isinstance(raw, int):
+            return raw
+        text = str(raw).strip()
+        if text == "":
+            return None
+        if not text.isdigit():
+            raise ValueError(_FRAME_RATE_ERROR.format(raw))
+        return int(text)
     if field_name in _INT_FIELDS:
         if isinstance(raw, bool):
             raise ValueError(f"{field_name.upper()} must be an integer")
@@ -114,6 +127,7 @@ class Settings:
     target_duration: float = 60
     video_format: str = "landscape"
     output_resolution: str = "1080p"
+    frame_rate: int = 30
     bgm_volume: float = 0.15
     sub_font: str = "Arial"
     sub_font_size: int = 24
@@ -125,9 +139,12 @@ class Settings:
     bgm_file: str = ""
     bgm_disabled: bool = False
     subtitles_enabled: bool = True
+    voiceover_enabled: bool = True
     temp_retention_days: int = 20
 
     def __post_init__(self) -> None:
+        if not self.voiceover_enabled and self.subtitles_enabled:
+            object.__setattr__(self, "subtitles_enabled", False)
         if self.tts_provider not in ("edge", "elevenlabs"):
             raise ValueError(
                 f"TTS_PROVIDER must be 'edge' or 'elevenlabs', got {self.tts_provider!r}"
@@ -141,6 +158,8 @@ class Settings:
                 "OUTPUT_RESOLUTION must be '720p', '1080p', or '1440p', "
                 f"got {self.output_resolution!r}"
             )
+        if isinstance(self.frame_rate, bool) or self.frame_rate not in FRAME_RATES:
+            raise ValueError(_FRAME_RATE_ERROR.format(self.frame_rate))
         if self.target_duration <= 0:
             raise ValueError(f"TARGET_DURATION must be positive, got {self.target_duration}")
         if self.script_attempts < 1:

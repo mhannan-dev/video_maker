@@ -21,11 +21,16 @@ def main():
     parser.add_argument("--duration", type=float, default=15)
     parser.add_argument("--format", default="landscape")
     parser.add_argument("--resolution", default="1080p")
+    parser.add_argument("--fps", type=int, choices=(24, 25, 30, 60), default=30)
     parser.add_argument("--voice")
     parser.add_argument("--tts-provider")
     parser.add_argument("--elevenlabs-voice")
     parser.add_argument("--language")
     parser.add_argument("--bgm")
+    narration = parser.add_mutually_exclusive_group()
+    narration.add_argument("--voiceover", action="store_true", dest="voiceover_enabled")
+    narration.add_argument("--no-voiceover", action="store_false", dest="voiceover_enabled")
+    parser.set_defaults(voiceover_enabled=True)
     parser.add_argument("--no-subtitles", action="store_true")
     parser.add_argument("--no-bgm", action="store_true")
     args = parser.parse_args()
@@ -39,7 +44,12 @@ def main():
         atomic_write(workspace.path("grandchild.pid"), str(child.pid))
     try:
         for step in STEPS:
-            if step == "subtitles" and args.no_subtitles:
+            if step == "voiceover" and not args.voiceover_enabled:
+                workspace.set_timing_mode("generated")
+                write_json(workspace.durations, [args.duration])
+                print("INFO Skipping completed step voiceover (disabled by job options)", file=sys.stderr, flush=True)
+                continue
+            if step == "subtitles" and (args.no_subtitles or not args.voiceover_enabled):
                 print("INFO Skipping completed step subtitles (disabled by job options)", file=sys.stderr, flush=True)
                 continue
             if workspace.done(step, output_dir):
@@ -60,6 +70,8 @@ def main():
                     "page_url": "https://www.pexels.com/license/", "author": "Local test pattern", "keyword": "ocean waves",
                     "license_url": "https://www.pexels.com/license/"}])
             elif step == "voiceover":
+                workspace.durations.unlink(missing_ok=True)
+                workspace.set_timing_mode("measured")
                 atomic_write(workspace.audio(1), b"offline scene placeholder")
                 with wave.open(str(workspace.voiceover), "wb") as audio:
                     audio.setnchannels(1)

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from .jobs import JobStore, scrub
 from .runner import JobRunner
 from .options import OptionService, bgm_files
-from .schemas import CreateJob
+from .schemas import CreateJob, QuickLogin
 from .audio_library import ImportTrack, import_track, track_info, MAX_REQUEST_BYTES
 from pydantic import ValidationError
 from .db import make_engine, upgrade_to_head, wait_for_database
@@ -142,6 +142,9 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
 
     def public(job, with_log=False):
         result = job.public()
+        # Web jobs stored before frame rates were selectable always rendered at 30 fps.
+        if isinstance(result.get("options"), dict):
+            result["options"].setdefault("frame_rate", 30)
         result["queue_position"] = runner.queue_position(job.id) if job.status == "queued" else None
         if with_log:
             try:
@@ -163,16 +166,29 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             )
         return {"status":"ok", "database":"ok"}
 
-    @application.post("/api/auth/dev/quick-login")
-    def dev_quick_login(request: Request):
+    def require_dev_quicklogin(request: Request):
         if (
             not auth_settings.dev_quicklogin_enabled
             or not request_is_loopback(request, auth_settings.app_env)
         ):
             raise HTTPException(404, "Not found")
+
+    @application.get("/api/auth/dev/accounts")
+    def dev_seed_accounts(request: Request):
+        require_dev_quicklogin(request)
+        return {"accounts": application.state.dev_quicklogin_seeder.accounts()}
+
+    @application.post("/api/auth/dev/quick-login")
+    def dev_quick_login(request: Request, body: QuickLogin | None = None):
+        require_dev_quicklogin(request)
         if not origin_is_allowed(request, auth_settings):
             raise HTTPException(403, "Request origin is not allowed")
-        user, workspace = application.state.dev_quicklogin_seeder.seed(engine)
+        seeder = application.state.dev_quicklogin_seeder
+        try:
+            user, workspace = (seeder.seed(engine, body.account)
+                               if body and body.account else seeder.seed(engine))
+        except KeyError:
+            raise HTTPException(404, "Unknown seed account") from None
         session_token, csrf_token = create_session(
             engine,
             user.id,
@@ -289,13 +305,20 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
                 "msg":"Choose a music file from the available list", "input":body.bgm}])
         settings = options.settings()
         provider = body.tts_provider or settings.tts_provider
+        voiceover_enabled = (
+            settings.voiceover_enabled
+            if body.voiceover_enabled is None
+            else body.voiceover_enabled
+        )
+        subtitles_enabled = body.subtitles_enabled and voiceover_enabled
         selected_bgm = body.bgm
         available_music = bgm_files(root)
         if selected_bgm == "random" and available_music:
             selected_bgm = random.choice(available_music)
         music_info = track_info(root, selected_bgm) or {}
         job = store.create(body.topic, {"duration":body.duration, "format":body.format,
-            "resolution":body.resolution, "subtitles_enabled":body.subtitles_enabled,
+            "resolution":body.resolution, "frame_rate":body.frame_rate,
+            "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
             "voice":body.voice or (settings.elevenlabs_voice_id if provider=="elevenlabs" else settings.tts_voice),
             "tts_provider":provider, "elevenlabs_model_id":settings.elevenlabs_model_id,
             "language":settings.language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},

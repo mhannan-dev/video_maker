@@ -145,3 +145,7 @@ Additive. Existing workspaces resume unchanged, because `graphics` is complete w
 
 - Should a later change pause before render for figure approval? It depends on `add-clip-review`'s `--stop-before render`.
 - Default brand palette: the neutral navy/amber is a placeholder until the user provides a brand.
+
+## Coordination: frame rate
+
+`add-frame-rate-option` made the output rate selectable (24/25/30/60, default 30). Graphic clips must render at `settings.frame_rate`, not a fixed 30 fps, and the clip test must assert the run's rate.

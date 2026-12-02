@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 from pipeline import render
 from pipeline.config import Settings
-from pipeline.workspace import Workspace, write_json
+from pipeline.workspace import Workspace, read_json, write_json
 
 
 def test_disabled_music_ignores_even_missing_explicit_track(tmp_path):
@@ -47,6 +47,31 @@ def test_mix_graph_and_relative_subtitle_paths(music):
     assert "libx264" in args and "aac" in args and "+faststart" in args
 
 
+def test_mix_command_music_only_uses_video_and_music_without_ducking():
+    settings = Settings(voiceover_enabled=False, subtitles_enabled=False, bgm_volume=0.3)
+    args = render.mix_command("video.mp4", "stale-voice.wav", "music.mp3", "out.mp4", 12, settings)
+    graph = args[args.index("-filter_complex")+1]
+    inputs = [args[index + 1] for index, value in enumerate(args) if value == "-i"]
+
+    assert inputs == ["video.mp4", "music.mp3"]
+    assert "[1:a]volume=0.3[audio]" in graph
+    assert "sidechaincompress" not in graph and "amix=" not in graph
+    maps = [args[index + 1] for index, value in enumerate(args) if value == "-map"]
+    assert maps == ["[video]", "[audio]"]
+    assert args[args.index("-t")+1] == "12"
+    assert "aac" in args and "-an" not in args
+
+
+def test_mix_command_silent_has_video_stream_only():
+    settings = Settings(voiceover_enabled=False, subtitles_enabled=False, bgm_disabled=True)
+    args = render.mix_command("video.mp4", None, None, "out.mp4", 8, settings)
+
+    assert [args[index + 1] for index, value in enumerate(args) if value == "-i"] == ["video.mp4"]
+    assert args[args.index("-map")+1] == "[video]"
+    assert "[audio]" not in args and "-c:a" not in args and "aac" not in args
+    assert "-an" in args
+
+
 def test_bgm_selection_and_warning(tmp_path, caplog):
     assert render.select_bgm(tmp_path) is None
     assert "No BGM" in caplog.text
@@ -74,5 +99,80 @@ def test_render_assembly_and_missing_ffmpeg(monkeypatch, tmp_path):
     monkeypatch.setattr(render, "run_ffmpeg", run)
     output = render.render_video(script, Settings(), ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
     assert output.exists() and output.name.endswith("_my-video.mp4")
+    assert read_json(ws.render_fingerprint_path) == render.render_fingerprint(Settings())
     assert run.call_count == 3
     assert all(call.kwargs["cwd"] == ws.root for call in run.call_args_list)
+
+
+def test_render_without_voiceover_uses_scene_timing_without_speech_artifacts(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path / "temp", "topic")
+    script = {"title": "My Video", "scenes": [{}, {}]}
+    write_json(ws.script, script)
+    write_json(ws.durations, [2, 3])
+    ws.voiceover.write_bytes(b"stale narration")
+    ws.subtitles.write_text("stale captions", encoding="utf-8")
+    monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(render, "probe_duration", lambda _: pytest.fail("must not probe voiceover"))
+    calls = []
+
+    def run(args, cwd):
+        calls.append(args)
+        Path(args[-1]).touch()
+
+    monkeypatch.setattr(render, "run_ffmpeg", run)
+    settings = Settings(voiceover_enabled=False, bgm_disabled=True)
+    output = render.render_video(script, settings, ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+
+    final_args = calls[-1]
+    assert output.exists()
+    assert len(calls) == 4
+    assert final_args[final_args.index("-t")+1] == "5"
+    assert "-an" in final_args and "-c:a" not in final_args
+    assert str(ws.voiceover) not in [str(arg) for arg in final_args]
+    assert "subtitles=" not in final_args[final_args.index("-filter_complex")+1]
+    assert [final_args[index + 1] for index, value in enumerate(final_args) if value == "-i"] == [
+        str(ws.path("render/video_noaudio.mp4"))
+    ]
+
+
+def test_failed_final_mix_does_not_record_render_fingerprint(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path / "temp", "unfinished")
+    script = {"title": "Unfinished", "scenes": [{}, {}]}
+    write_json(ws.script, script)
+    write_json(ws.durations, [1, 1])
+    monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
+    calls = []
+
+    def run(args, cwd):
+        calls.append(args)
+        if len(calls) == 4:
+            raise RuntimeError("synthetic final-mix failure")
+        Path(args[-1]).touch()
+
+    monkeypatch.setattr(render, "run_ffmpeg", run)
+    settings = Settings(voiceover_enabled=False, bgm_disabled=True)
+
+    with pytest.raises(RuntimeError, match="synthetic final-mix failure"):
+        render.render_video(script, settings, ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+
+    assert not ws.output_path(tmp_path / "out").exists()
+    assert not ws.render_fingerprint_path.exists()
+
+
+@pytest.mark.parametrize("rate", [24, 25, 30, 60])
+def test_frame_rate_reaches_both_ffmpeg_passes(rate):
+    settings = Settings(frame_rate=rate)
+    normalise = render.normalise_command("clip.mp4", "out.mp4", 3, settings.resolution, settings.frame_rate)
+    assert f"fps={rate},setsar=1" in normalise[normalise.index("-vf")+1]
+    mix = render.mix_command("video.mp4", "voice.wav", None, "out.mp4", 3, settings)
+    assert mix[mix.index("-r")+1] == str(rate)
+
+
+def test_default_frame_rate_keeps_existing_arguments():
+    settings = Settings()
+    normalise = render.normalise_command("clip.mp4", "out.mp4", 3, settings.resolution, settings.frame_rate)
+    assert normalise == ["-stream_loop", "-1", "-i", "clip.mp4", "-t", "3", "-vf",
+        "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30,setsar=1",
+        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "out.mp4"]
+    mix = render.mix_command("video.mp4", "voice.wav", None, "out.mp4", 3, settings)
+    assert mix[mix.index("-pix_fmt"):mix.index("-pix_fmt")+4] == ["-pix_fmt", "yuv420p", "-r", "30"]

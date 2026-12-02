@@ -41,3 +41,25 @@ def test_real_render_both_formats_and_resolutions(tmp_path, format, quality, res
     assert video["codec_name"] == "h264" and audio["codec_name"] == "aac"
     assert video["avg_frame_rate"] == "30/1"
     assert abs(float(metadata["format"]["duration"]) - probe_duration(ws.voiceover)) <= 0.5
+
+
+@pytest.mark.parametrize("rate", [24, 60])
+def test_real_render_conforms_mixed_source_rates(tmp_path, rate):
+    if not (ffmpeg_available() and ffprobe_available() and has_subtitles_filter()):
+        pytest.skip("FFmpeg + ffprobe with libass required")
+    ws = Workspace.create(tmp_path / "temp", "fps")
+    script = {"title":"Frame Rate Test", "scenes":[{},{}]}
+    write_json(ws.script, script)
+    write_json(ws.durations, [1.0, 1.0])
+    # Scene clips at two different source rates, neither equal to the target.
+    for index, source_rate in ((1, 25), (2, 60)):
+        run_ffmpeg(["-f", "lavfi", "-i", f"testsrc=size=320x180:rate={source_rate}", "-t", "1",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(ws.clip(index))])
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "2", str(ws.voiceover)])
+    output = render_video(script, Settings(output_resolution="720p", frame_rate=rate, bgm_disabled=True,
+                                           subtitles_enabled=False),
+                          ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+    video = next(s for s in probe(output)["streams"] if s["codec_type"] == "video")
+    assert video["r_frame_rate"] == f"{rate}/1"
+    assert video["avg_frame_rate"] == f"{rate}/1"
+    assert abs(float(video["duration"]) - probe_duration(ws.voiceover)) <= 1 / rate + 1e-6

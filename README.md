@@ -105,7 +105,13 @@ individual connection fields.
 The web API requires a signed-in session. For an explicitly opted-in local
 development session, set `AUTH_DEV_QUICKLOGIN_ENABLED=true` in `.env` and restart
 `.\run.ps1`; the launcher shows the quick-login button only for that setting.
-Quick login creates a synthetic test identity, is restricted to development or
+The signed-out landing page then offers "Continue with local quick login" (the
+default `Local demo user`) and a list of seeded test accounts, each with its own
+workspace: `Local demo user` (`dev@example.test`), `Bangla creator`
+(`bangla.creator@example.test`, workspace "বাংলা স্টুডিও") and `Second tenant`
+(`tenant.b@example.test`), which is useful for checking that workspaces can't see
+each other's jobs. They are created on first sign-in and have no password.
+Quick login creates only these synthetic test identities, is restricted to development or
 test mode on loopback, and is forcibly disabled by `.\run.ps1 --prod`. Leave it
 disabled outside local development. Existing jobs remain stored but are not
 visible in a workspace until explicitly assigned.
@@ -289,11 +295,17 @@ workspace. Topic is optional only with `--resume`. Keep the original format,
 language, voice and other relevant options when resuming: completed stages are
 reused by file existence, rather than regenerated when options change.
 
-The web studio lets you choose **HD (720p)** or **2K (1440p)** for landscape and
+The web studio lets you choose **HD (720p)**, **Full HD (1080p)** or **2K (1440p)** for landscape and
 vertical videos. Higher resolution takes longer to render and creates a larger
-file. The CLI keeps its existing 1920×1080 landscape default at 30 fps (vertical:
-1080×1920); set `OUTPUT_RESOLUTION=720p` or `OUTPUT_RESOLUTION=1440p` in `.env`,
+file. The CLI keeps its existing 1920×1080 landscape default (vertical:
+1080×1920) at the chosen frame rate (default 30 fps); set `OUTPUT_RESOLUTION=720p` or `OUTPUT_RESOLUTION=1440p` in `.env`,
 or pass `--resolution 720p`, `--resolution 1080p`, or `--resolution 1440p`.
+
+**Frame rate.** Choose **24**, **25**, **30** (default) or **60** fps: set `FRAME_RATE=25` in
+`.env`, pass `--fps 60` to the CLI, or pick "Frame rate" on the New video form. Every
+scene is conformed to that rate by dropping or duplicating frames (no motion
+interpolation). Use 25 for PAL broadcast. 60 fps roughly doubles render time and
+file size, and stock footage shot at 24–30 fps does not look smoother at 60.
 Use `--no-bgm` to disable music, including a configured `BGM_FILE`; it cannot be combined with `--bgm`.
 Narration targets 60 seconds at approximately 150 words/minute. The actual video
 duration follows measured synthesized speech plus a 0.25-second pause per scene;

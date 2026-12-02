@@ -21,10 +21,11 @@ DEFAULT_SUB_FONT_SIZE = 24
 DEFAULT_SUB_COLOR = "&H00FFFFFF"
 
 
-def normalise_command(source, destination, duration, resolution):
+def normalise_command(source, destination, duration, resolution, frame_rate=30):
     width, height = resolution
+    # Conform every scene to one rate here so the concat pass can copy streams.
     return ["-stream_loop", "-1", "-i", str(source), "-t", str(duration), "-vf",
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1",
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={frame_rate},setsar=1",
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(destination)]
 
 
@@ -51,7 +52,7 @@ def select_bgm(directory, specified=None, disabled=False):
     tracks = [p.resolve() for p in Path(directory).glob("*")
               if p.is_file() and p.suffix.lower() in {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}]
     if not tracks:
-        logger.warning("No BGM available; rendering voiceover only")
+        logger.warning("No BGM available; rendering without background music")
         return None
     return random.choice(tracks)
 
@@ -68,19 +69,58 @@ def subtitle_filter(settings):
 
 
 def mix_command(video, voiceover, bgm, destination, duration, settings):
-    args = ["-i", str(video), "-i", str(voiceover)]
+    narration = settings.voiceover_enabled
+    if narration and voiceover is None:
+        raise ValueError("Voiceover input is required when voiceover is enabled")
+
+    args = ["-i", str(video)]
+    if narration:
+        args += ["-i", str(voiceover)]
     if bgm:
         args += ["-stream_loop", "-1", "-i", str(bgm)]
+
+    if narration and bgm:
         graph = (f"[1:a]asplit=2[voice][side];[2:a]volume={settings.bgm_volume}[music];"
                  f"[music][side]sidechaincompress=threshold={DUCK_THRESHOLD}:ratio={DUCK_RATIO}:"
                  f"attack={DUCK_ATTACK_MS}:release={DUCK_RELEASE_MS}[ducked];"
                  "[voice][ducked]amix=inputs=2:duration=first:normalize=0[audio];")
-    else:
+    elif narration:
         graph = "[1:a]anull[audio];"
+    elif bgm:
+        graph = f"[1:a]volume={settings.bgm_volume}[audio];"
+    else:
+        graph = ""
+
     graph += f"[0:v]{subtitle_filter(settings) if settings.subtitles_enabled else 'null'}[video]"
-    return args + ["-filter_complex", graph, "-map", "[video]", "-map", "[audio]", "-t", str(duration),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(destination)]
+    args += ["-filter_complex", graph, "-map", "[video]"]
+    if narration or bgm:
+        args += ["-map", "[audio]"]
+    args += ["-t", str(duration), "-c:v", "libx264", "-preset", "veryfast",
+             "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(settings.frame_rate)]
+    if narration or bgm:
+        args += ["-c:a", "aac", "-b:a", "192k"]
+    else:
+        args += ["-an"]
+    return args + ["-movflags", "+faststart", str(destination)]
+
+
+def render_fingerprint(settings):
+    return {
+        "voiceover_enabled": settings.voiceover_enabled,
+        "subtitles_enabled": settings.subtitles_enabled,
+        "target_duration": None if settings.voiceover_enabled else settings.target_duration,
+        "video_format": settings.video_format,
+        "output_resolution": settings.output_resolution,
+        "frame_rate": settings.frame_rate,
+        "bgm_disabled": settings.bgm_disabled,
+        "bgm_file": settings.bgm_file or None,
+        "bgm_volume": settings.bgm_volume,
+        "subtitle_style": {
+            "font": settings.sub_font,
+            "font_size": settings.sub_font_size,
+            "color": settings.sub_color,
+        } if settings.subtitles_enabled else None,
+    }
 
 
 def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
@@ -96,20 +136,25 @@ def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
             raise ValueError(f"Invalid duration for scene {index}")
         path = workspace.path(f"render/scene_{index:02d}.mp4")
         with atomic_output(path) as temporary:
-            run_ffmpeg(normalise_command(workspace.clip(index), temporary, duration, settings.resolution), cwd=workspace.root)
+            run_ffmpeg(normalise_command(workspace.clip(index), temporary, duration, settings.resolution,
+                                         settings.frame_rate), cwd=workspace.root)
         fitted.append(path)
     video = workspace.path("render/video_noaudio.mp4")
     concat_scenes(workspace, fitted, video)
     if settings.subtitles_enabled:
         atomic_write(workspace.path("render/subs.srt"), workspace.subtitles.read_text(encoding="utf-8"))
-    font_copy = workspace.path("render/fonts")
-    font_copy.mkdir(exist_ok=True)
-    for font in Path(fonts_dir).glob("*"):
-        if font.is_file() and font.suffix.lower() in (".ttf", ".otf", ".ttc"):
-            shutil.copy2(font, font_copy / font.name)
+        font_copy = workspace.path("render/fonts")
+        font_copy.mkdir(exist_ok=True)
+        for font in Path(fonts_dir).glob("*"):
+            if font.is_file() and font.suffix.lower() in (".ttf", ".otf", ".ttc"):
+                shutil.copy2(font, font_copy / font.name)
     bgm = select_bgm(bgm_dir, settings.bgm_file, settings.bgm_disabled)
     output = workspace.output_path(output_dir)
+    if settings.voiceover_enabled:
+        voiceover, duration = workspace.voiceover, probe_duration(workspace.voiceover)
+    else:
+        voiceover, duration = None, sum(durations)
     with atomic_output(output) as temporary:
-        run_ffmpeg(mix_command(video, workspace.voiceover, bgm, temporary,
-                              probe_duration(workspace.voiceover), settings), cwd=workspace.root)
+        run_ffmpeg(mix_command(video, voiceover, bgm, temporary, duration, settings), cwd=workspace.root)
+    workspace.set_render_fingerprint(render_fingerprint(settings))
     return output

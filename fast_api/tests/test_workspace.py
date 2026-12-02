@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 import pytest
 
+from pipeline.config import Settings
+from pipeline.render import render_fingerprint
 from pipeline.workspace import Workspace, atomic_output, atomic_write, read_json, slugify, write_json
 
 
@@ -63,6 +65,10 @@ def test_atomic_write_and_done_checks(tmp_path):
     ws.voiceover.write_bytes(b"wav")
     write_json(ws.durations, [2.0, 3.0])
     assert ws.done("voiceover")
+    ws.set_timing_mode("generated")
+    assert not ws.done("voiceover")
+    ws.set_timing_mode("measured")
+    assert ws.done("voiceover")
 
     atomic_write(ws.subtitles, "1\n00:00:00,000 --> 00:00:01,000\nHi\n")
     assert ws.done("subtitles")
@@ -74,6 +80,17 @@ def test_atomic_write_and_done_checks(tmp_path):
     assert out_file.name == "20260101-100000_my-topic.mp4"
     out_file.touch()
     assert ws.done("render", out_dir)
+    narrated = render_fingerprint(Settings())
+    silent = render_fingerprint(Settings(voiceover_enabled=False))
+    assert ws.done("render", out_dir, narrated)
+    assert not ws.done("render", out_dir, silent)
+    ws.set_render_fingerprint(silent)
+    assert ws.done("render", out_dir, silent)
+    assert not ws.done(
+        "render",
+        out_dir,
+        render_fingerprint(Settings(voiceover_enabled=False, target_duration=30)),
+    )
 
 
 def test_pruned_workspace_is_complete_only_while_final_video_exists(tmp_path):
@@ -91,6 +108,9 @@ def test_pruned_workspace_is_complete_only_while_final_video_exists(tmp_path):
     assert all(ws.done(step, output_dir) for step in ("script", "broll", "voiceover", "subtitles", "render"))
     assert all(ws.done(step) for step in ("script", "broll", "voiceover", "subtitles"))
     assert not ws.done("render")
+    assert not ws.done("render", output_dir, render_fingerprint(Settings(voiceover_enabled=False)))
+    ws.set_timing_mode("generated")
+    assert not ws.done("voiceover", output_dir)
 
     video.unlink()
     assert not any(ws.done(step, output_dir) for step in ("script", "broll", "voiceover", "subtitles", "render"))

@@ -1,7 +1,10 @@
 """Pin the existing CLI messages consumed by the web runner."""
 import logging
+import threading
+from types import SimpleNamespace
 from unittest.mock import Mock
 
+from app.runner import JobRunner
 from pipeline import cli
 from pipeline.config import Settings
 from pipeline.workspace import Workspace, write_json
@@ -29,3 +32,25 @@ def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
     with caplog.at_level(logging.INFO):
         assert cli.run_pipeline("contract", Settings(), ws, tmp_path, stages=stages) == 1
     assert caplog.messages[-1] == f"Step voiceover failed in workspace {ws.root}: synthetic failure"
+
+
+def test_runner_marks_disabled_speech_stages_as_skipped(tmp_path):
+    ws = Workspace.create(tmp_path, "audio mode")
+    job = SimpleNamespace(
+        status="running",
+        steps={"voiceover": "pending", "subtitles": "pending"},
+        updated_at=None,
+        failed_step=None,
+        error=None,
+    )
+    store = Mock()
+    store.lock = threading.RLock()
+    store.workspace.return_value = ws
+    store.get.return_value = job
+    runner = object.__new__(JobRunner)
+    runner.store = store
+
+    runner._line("job-id", "INFO Skipping completed step voiceover (disabled by job options)")
+    runner._line("job-id", "INFO Skipping completed step subtitles (disabled by job options)")
+
+    assert job.steps == {"voiceover": "skipped", "subtitles": "skipped"}

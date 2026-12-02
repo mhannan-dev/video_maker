@@ -130,6 +130,10 @@ The system SHALL provide an idempotent synthetic-user seeder and a quick-login r
 - **WHEN** quick-login is enabled in development or test and the server binds to loopback
 - **THEN** the quick-login route seeds or reuses only the synthetic identity and issues normal session and CSRF cookies
 
+#### Scenario: Choose a seed account
+- **WHEN** quick-login is enabled and a local client lists the seed accounts and signs in with one of their keys
+- **THEN** the session belongs to that synthetic account and its own workspace, and a key that is not in the predefined list is rejected without seeding anything
+
 #### Scenario: Disabled quick login
 - **WHEN** quick-login is disabled
 - **THEN** the quick-login route is unavailable and no synthetic identity is created

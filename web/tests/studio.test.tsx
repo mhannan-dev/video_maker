@@ -2,10 +2,10 @@ import {fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,test,vi} from "vitest";
 import {NewVideoForm,JobView,HistoryTable,SetupList} from "@/components/studio";
 import {FieldErrors} from "@/lib/api";
-import type {Job,StudioOptions} from "@/lib/types";
+import type {Job,StatusItem,StudioOptions} from "@/lib/types";
 import * as client from "@/lib/api";
 
-const options:StudioOptions={voices:[{name:"aria",locale:"en-US",gender:"Female"}],bgm_files:["music.mp3"],duration_presets:[10,15,20,30,60],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1440p",label:"2K · 1440p"}],defaults:{duration:60,format:"landscape",resolution:"720p",voice:"aria",bgm:"random"},fake_mode:false,
+const options:StudioOptions={voices:[{name:"aria",locale:"en-US",gender:"Female"}],bgm_files:["music.mp3"],duration_presets:[10,15,20,30,60],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:25,label:"25 fps · Broadcast (PAL)"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:60,format:"landscape",resolution:"720p",frame_rate:30,voice:"aria",bgm:"random"},fake_mode:false,
   tts_providers:[{id:"edge",label:"Microsoft Edge TTS",configured:true,default_voice:"aria",voices:[{name:"aria",locale:"en-US",gender:"Female"}]},{id:"elevenlabs",label:"ElevenLabs",configured:true,default_voice:"george-id",voices:[{name:"george-id",label:"George",locale:"Multilingual",gender:"Male"}]}]};
 const base:Job={id:"20261201-153000_test",topic:"Test video",title:null,options:{duration:15,format:"vertical",voice:"aria",language:"English",bgm:"none"},status:"running",steps:{script:"done",broll:"done",voiceover:"running",subtitles:"pending",render:"pending"},attempts:[],error:null,failed_step:null,output_file:null,created_at:"2026-12-01T10:00:00Z",updated_at:"2026-12-01T10:00:00Z",source:"ui",resumable:true,queue_position:null,log:[]};
 afterEach(()=>vi.restoreAllMocks());
@@ -17,6 +17,27 @@ test("empty topic is blocked and duration defaults to fifteen",async()=>{
   expect(screen.getByRole("alert")).toHaveTextContent("Tell us");
   expect(request).not.toHaveBeenCalled();
 });
+test.each(["x","ক","😀"])("topic accepts 5000 Unicode characters after trimming: %s",async(character)=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  const topic=character.repeat(5000);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:`  ${topic}  `}});
+  expect(screen.getByText("5000/5000")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).topic).toBe(topic);
+});
+
+test.each(["x","ক","😀"])("topic blocks more than 5000 Unicode characters: %s",async(character)=>{
+  const request=vi.spyOn(client,"api");
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:character.repeat(5001)}});
+  expect(screen.getByText("5001/5000")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  expect(screen.getByRole("alert")).toHaveTextContent("Keep your topic within 5000 characters.");
+  expect(request).not.toHaveBeenCalled();
+});
+
 test("server field errors retain the topic",async()=>{
   vi.spyOn(client,"api").mockRejectedValue(new FieldErrors({bgm:"Unknown track"}));
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
@@ -29,9 +50,28 @@ test("form warns about missing prerequisites",()=>{
   render(<NewVideoForm options={options} status={[{name:"DeepSeek",ok:false,hint:"Set DEEPSEEK_API_KEY in .env",required:true}]} onCreated={vi.fn()}/>);
   expect(screen.getByRole("alert")).toHaveTextContent("DEEPSEEK_API_KEY");
 });
+test("conditional setup warnings follow the selected narration and subtitle modes",()=>{
+  const status:StatusItem[]=[
+    {name:"ElevenLabs",ok:false,hint:"Set ELEVENLABS_API_KEY in .env",required:false,required_for:["voiceover"]},
+    {name:"FFmpeg subtitles",ok:false,hint:"Install FFmpeg with the subtitles filter",required:false,required_for:["subtitles"]},
+  ];
+  render(<NewVideoForm options={options} status={status} onCreated={vi.fn()}/>);
+  expect(screen.queryByText("Set ELEVENLABS_API_KEY in .env")).not.toBeInTheDocument();
+  expect(screen.queryByText("Install FFmpeg with the subtitles filter")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("switch",{name:/Choose voice provider/}));
+  fireEvent.change(screen.getByLabelText("Voice provider"),{target:{value:"elevenlabs"}});
+  expect(screen.getByText("Set ELEVENLABS_API_KEY in .env")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+  expect(screen.getByText("Install FFmpeg with the subtitles filter")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("switch",{name:/Voiceover/}));
+  expect(screen.queryByText("Set ELEVENLABS_API_KEY in .env")).not.toBeInTheDocument();
+  expect(screen.queryByText("Install FFmpeg with the subtitles filter")).not.toBeInTheDocument();
+});
 test("switching provider switches voices and sends the selected provider",async()=>{
   const request=vi.spyOn(client,"api").mockResolvedValue(base),created=vi.fn();
   render(<NewVideoForm options={options} status={[]} onCreated={created}/>);
+  expect(screen.queryByLabelText("Voice provider")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("switch",{name:/Choose voice provider/}));
   fireEvent.change(screen.getByLabelText("Voice provider"),{target:{value:"elevenlabs"}});
   expect(screen.getByLabelText("Narration voice")).toHaveValue("george-id");
   expect(screen.queryByRole("option",{name:/aria/})).not.toBeInTheDocument();
@@ -44,11 +84,37 @@ test("switching provider switches voices and sends the selected provider",async(
 test("selected video resolution is sent with the new job",async()=>{
   const request=vi.spyOn(client,"api").mockResolvedValue(base);
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
-  fireEvent.change(screen.getByLabelText("Video resolution"),{target:{value:"1440p"}});
+  expect(screen.getByRole("option",{name:"Full HD · 1080p"})).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Video resolution"),{target:{value:"1080p"}});
   fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"A sharper story"}});
   fireEvent.click(screen.getByRole("button",{name:"Create video"}));
   await waitFor(()=>expect(request).toHaveBeenCalled());
-  expect(JSON.parse(request.mock.calls[0][1]!.body as string).resolution).toBe("1440p");
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).resolution).toBe("1080p");
+});
+test("chosen frame rate is sent as a number",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByLabelText("Frame rate")).toHaveValue("30");
+  fireEvent.change(screen.getByLabelText("Frame rate"),{target:{value:"60"}});
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"A smooth story"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).frame_rate).toBe(60);
+});
+test("untouched frame rate sends the studio default",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={{...options,defaults:{...options.defaults,frame_rate:25}}} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"A broadcast story"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).frame_rate).toBe(25);
+});
+test("job detail shows the frame rate, defaulting to 30",()=>{
+  const {unmount}=render(<JobView job={{...base,options:{...base.options,frame_rate:25}}} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/· 25 fps ·/)).toBeInTheDocument();
+  unmount();
+  render(<JobView job={base} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/· 30 fps ·/)).toBeInTheDocument();
 });
 test.each(["queued","running","failed","cancelled","interrupted","succeeded"] as const)("job actions for %s",status=>{
   render(<JobView job={{...base,status}} sources={[]} onAction={vi.fn()}/>);
@@ -83,13 +149,93 @@ test("setup shows readiness and fix hints",()=>{
   expect(screen.getByText("Set DEEPSEEK_API_KEY in .env")).toBeInTheDocument();
 });
 
-test("subtitle generation can be disabled for a new video",async()=>{
+test.each([false,true])("new videos default to no subtitles and allow opt-in: %s",async(enabled)=>{
  const request=vi.spyOn(client,"api").mockResolvedValue(base);
  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
- expect(screen.getByLabelText("Subtitles")).toHaveValue("enabled");
- fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"disabled"}});
+ expect(screen.getByLabelText("Subtitles")).toHaveValue("disabled");
+ if(enabled) fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean"}});
  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
  await waitFor(()=>expect(request).toHaveBeenCalled());
- expect(JSON.parse(request.mock.calls[0][1]!.body as string).subtitles_enabled).toBe(false);
+ expect(JSON.parse(request.mock.calls[0][1]!.body as string).subtitles_enabled).toBe(enabled);
+});
+
+test("voiceover defaults on for legacy options and disabling it locks subtitles while keeping BGM independent",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  const voiceover=screen.getByRole("switch",{name:/Voiceover/});
+  expect(voiceover).toBeChecked();
+  fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+  fireEvent.change(screen.getByLabelText(/Background music/),{target:{value:"music.mp3"}});
+  fireEvent.click(voiceover);
+  expect(screen.queryByLabelText("Narration voice")).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch",{name:/Choose voice provider/})).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Subtitles")).toBeDisabled();
+  expect(screen.getByLabelText("Subtitles")).toHaveValue("disabled");
+  expect(screen.getByLabelText(/Background music/)).toBeEnabled();
+  fireEvent.click(voiceover);
+  expect(screen.getByLabelText("Subtitles")).toBeEnabled();
+  expect(screen.getByLabelText("Subtitles")).toHaveValue("disabled");
+  fireEvent.click(voiceover);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"A quiet ocean"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
+  expect(payload.voiceover_enabled).toBe(false);
+  expect(payload.subtitles_enabled).toBe(false);
+  expect(payload.bgm).toBe("music.mp3");
+  expect(payload).not.toHaveProperty("voice");
+  expect(payload).not.toHaveProperty("tts_provider");
+});
+
+test("voiceover defaults off when the studio config says so, and does not require TTS readiness",()=>{
+  const unavailable={...options,defaults:{...options.defaults,voiceover_enabled:false},tts_providers:options.tts_providers!.map(provider=>({...provider,configured:false}))};
+  render(<NewVideoForm options={unavailable} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByRole("switch",{name:/Voiceover/})).not.toBeChecked();
+  expect(screen.queryByLabelText("Narration voice")).not.toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Create video"})).toBeEnabled();
+});
+
+test("BGM copy and caption preview reflect the selected mode",()=>{
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.queryByText("CAPTION PREVIEW")).not.toBeInTheDocument();
+  expect(screen.getByRole("option",{name:"No music · Voiceover only"})).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+  expect(screen.getByText("CAPTION PREVIEW")).toBeInTheDocument();
+  const voiceover=screen.getByRole("switch",{name:/Voiceover/});
+  fireEvent.click(voiceover);
+  expect(screen.queryByText("CAPTION PREVIEW")).not.toBeInTheDocument();
+  expect(screen.getByRole("option",{name:"No music · Silent video"})).toBeInTheDocument();
+});
+
+test.each([
+  [{voiceover_enabled:false,bgm:"music.mp3"},"Music only"],
+  [{voiceover_enabled:false,bgm:"none"},"Silent"],
+  [{bgm:"none"},"Voiceover only"],
+  [{voiceover_enabled:true,bgm:"music.mp3"},"Voiceover + music"],
+] as const)("job detail and progress show the saved audio mode", (audioOptions, label)=>{
+  render(<JobView job={{...base,options:{...base.options,...audioOptions}}} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getAllByText((_,element)=>element?.tagName==="P" && element.textContent?.includes(label)===true).length).toBeGreaterThan(0);
+});
+
+test("non-narrated job details omit the TTS provider",()=>{
+  render(<JobView job={{...base,options:{...base.options,voiceover_enabled:false,bgm:"music.mp3"}}} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.queryByText(/Edge TTS/)).not.toBeInTheDocument();
+});
+
+
+test("turning the provider switch off hides the provider and restores the default voice",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  const toggle=screen.getByRole("switch",{name:/Choose voice provider/});
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByLabelText("Voice provider"),{target:{value:"elevenlabs"}});
+  fireEvent.click(toggle);
+  expect(screen.queryByLabelText("Voice provider")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Default voice"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
+  expect(payload.tts_provider).toBe("edge");expect(payload.voice).toBe("aria");
 });

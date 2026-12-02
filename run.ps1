@@ -4,7 +4,11 @@
 
 .DESCRIPTION
     .\run.ps1                 Start the web studio (FastAPI + Next.js) at http://localhost:3000
-    .\run.ps1 --prod          Same, with a production frontend build
+    .\run.ps1 --prod          Same, with a production frontend build (no hot reload)
+
+    Development mode hot-reloads both servers: Next.js Fast Refresh for web\, and
+    uvicorn --reload for fast_api\app and fast_api\pipeline. Set WEB_RELOAD=0 to turn
+    backend reload off (for example while a long render is running).
     .\run.ps1 cli <args>      Make a video from the terminal (passes <args> to fast_api\main.py)
 
 .EXAMPLE
@@ -62,6 +66,7 @@ if (($args -contains '--help') -or ($args -contains '-h')) {
     Write-Host '.\run.ps1 [--prod]          Start the web studio'
     Write-Host '.\run.ps1 cli <args>        Make a video from the terminal (cli --help for options)'
     Write-Host 'Set VIDEO_UI_FAKE_PIPELINE=1 for an offline demo.'
+    Write-Host 'Development mode hot-reloads backend and frontend; set WEB_RELOAD=0 to turn backend reload off.'
     return
 }
 if (-not (Test-Path -LiteralPath $python)) { throw 'Create .venv and install fast_api\requirements.txt and fast_api\requirements-web.txt first.' }
@@ -112,15 +117,80 @@ if (-not $production) {
     $quickLoginSetting = $quickLoginSetting.Trim().Trim('"').Trim("'")
     $env:NEXT_PUBLIC_DEV_QUICKLOGIN_ENABLED = if ($quickLoginSetting -match '^(?i:true|1|yes|on)$') { 'true' } else { 'false' }
 }
-# Fail early, naming the process, if something already holds a port we need.
-$busy = foreach ($port in @($bindPort, $frontendPort)) {
-    Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object {
-        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)" -ErrorAction SilentlyContinue
-        "  port $port -> PID $($_.OwningProcess): $($owner.CommandLine)"
+# Free the ports if an old studio from THIS repository still holds them; anything else
+# is reported and left alone.
+function Stop-ProcessTree([int]$ProcessId) {
+    # taskkill writes to stderr when a child has already exited; in Windows PowerShell 5.1
+    # that becomes a terminating error under ErrorActionPreference=Stop, even with 2>$null.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null } catch { }
+    finally { $ErrorActionPreference = $previous; $global:LASTEXITCODE = 0 }
+}
+$repoPattern = [regex]::Escape($PSScriptRoot)
+$webModulesPattern = [regex]::Escape((Join-Path $webDirectory 'node_modules'))
+function Test-StudioProcess($process) {
+    if (-not $process -or -not $process.CommandLine) { return $false }
+    $line = $process.CommandLine
+    $isBackend = ($line -match $repoPattern) -and ($line -match 'uvicorn') -and ($line -match 'app\.main:app')
+    $isFrontend = ($line -match $webModulesPattern) -and ($line -match '\bnext\b')
+    return $isBackend -or $isFrontend
+}
+function Test-StudioWrapper($process) {
+    # Parents that only exist to run a studio server: the venv python shim, `next dev`,
+    # and the hidden `npm run dev|start` shell that this launcher starts.
+    if (-not $process -or -not $process.CommandLine) { return $false }
+    $line = $process.CommandLine
+    return (Test-StudioProcess $process) -or
+        ($line -match "npm(\.cmd)?'?\s+run\s+(dev|start)\b" -and $line -match '--port\s+\d+') -or
+        ($line -match 'multiprocessing' -and $line -match $repoPattern)
+}
+function Test-StudioOwner($process) {
+    # With uvicorn --reload the listening socket can belong to a multiprocessing worker
+    # whose command line doesn't name uvicorn, so also check its parents.
+    $current = $process
+    for ($depth = 0; $depth -lt 4 -and $current; $depth++) {
+        if (Test-StudioProcess $current) { return $true }
+        if ($current.CommandLine -notmatch 'multiprocessing|python') { return $false }
+        $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($current.ParentProcessId)" -ErrorAction SilentlyContinue
+    }
+    return $false
+}
+function Get-PortOwners {
+    foreach ($port in @($bindPort, $frontendPort)) {
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object {
+            [pscustomobject]@{
+                Port    = $port
+                Pid     = $_.OwningProcess
+                Process = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)" -ErrorAction SilentlyContinue
+            }
+        }
     }
 }
+$owners = @(Get-PortOwners)
+$oldStudio = @($owners | Where-Object { Test-StudioOwner $_.Process })
+if ($oldStudio.Count -gt 0) {
+    Write-Host 'Stopping an old ai-video-maker studio that is still running:' -ForegroundColor Yellow
+    foreach ($owner in $oldStudio) {
+        # Stop from the top-most wrapper so `next dev` or the venv shim can't restart the server.
+        $top = $owner.Process
+        while ($true) {
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($top.ParentProcessId)" -ErrorAction SilentlyContinue
+            if (-not (Test-StudioWrapper $parent)) { break }
+            $top = $parent
+        }
+        Write-Host "  port $($owner.Port) -> stopping PID $($top.ProcessId) and its children"
+        Stop-ProcessTree $top.ProcessId
+    }
+    $freeWait = [Diagnostics.Stopwatch]::StartNew()
+    while ($freeWait.Elapsed.TotalSeconds -lt 15 -and @(Get-PortOwners | Where-Object { Test-StudioOwner $_.Process }).Count -gt 0) {
+        Start-Sleep -Milliseconds 500
+    }
+    $owners = @(Get-PortOwners)
+}
+$busy = foreach ($owner in $owners) { "  port $($owner.Port) -> PID $($owner.Pid): $($owner.Process.CommandLine)" }
 if ($busy) {
-    Write-Host 'These ports are already in use (an old studio may still be running):' -ForegroundColor Red
+    Write-Host 'These ports are in use by another program (not this studio), so they were left alone:' -ForegroundColor Red
     $busy | ForEach-Object { Write-Host $_ }
     $pids = ($busy | ForEach-Object { if ($_ -match 'PID (\d+)') { $Matches[1] } }) -join ', '
     Write-Host "Stop them with:  Stop-Process -Id $pids -Force   (or set WEB_PORT / WEB_UI_PORT)" -ForegroundColor Yellow
@@ -159,7 +229,13 @@ New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $backend = $null
 $frontend = $null
 try {
-    $backend = Start-Process -FilePath $python -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', $bindHost, '--port', "$bindPort") -WorkingDirectory $apiDirectory -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDirectory "$logPrefix-backend.log") -RedirectStandardError (Join-Path $logDirectory "$logPrefix-backend.error.log")
+    $backendArgs = @('-m', 'uvicorn', 'app.main:app', '--host', $bindHost, '--port', "$bindPort")
+    $reload = (-not $production) -and ($env:WEB_RELOAD -ne '0')
+    if ($reload) {
+        # Watch only backend source; tests, assets, output and web\ never trigger a restart.
+        $backendArgs += @('--reload', '--reload-dir', 'app', '--reload-dir', 'pipeline')
+    }
+    $backend = Start-Process -FilePath $python -ArgumentList $backendArgs -WorkingDirectory $apiDirectory -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDirectory "$logPrefix-backend.log") -RedirectStandardError (Join-Path $logDirectory "$logPrefix-backend.error.log")
     $frontScript = if ($production) { 'start' } else { 'dev' }
     $shellPath = (Get-Process -Id $PID).Path
     $escapedNpm = $npmPath.Replace("'", "''")
@@ -168,6 +244,7 @@ try {
     @{backend = $backend.Id; frontend = $frontend.Id; launcher = $PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logDirectory "$logPrefix-processes.json")
     Write-Host "ai-video-maker studio: http://localhost:$frontendPort" -ForegroundColor Cyan
     Write-Host "Backend: $env:API_URL   Mode: $(if ($fake) {'offline demo'} else {'real pipeline'})"
+    Write-Host "Hot reload: $(if ($production) {'off (production build)'} elseif ($reload) {'backend + frontend'} else {'frontend only (WEB_RELOAD=0)'})"
     Write-Host 'Press Ctrl+C to stop both servers. Logs are in .tools/web-*.log.'
     while ($true) {
         Start-Sleep -Seconds 1
@@ -179,7 +256,7 @@ finally {
     foreach ($process in @($frontend, $backend)) {
         if ($null -ne $process) {
             $process.Refresh()
-            if (-not $process.HasExited) { & taskkill /PID $process.Id /T /F 2>$null | Out-Null }
+            if (-not $process.HasExited) { Stop-ProcessTree $process.Id }
         }
     }
 }

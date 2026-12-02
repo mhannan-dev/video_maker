@@ -4,7 +4,7 @@ import {useRouter} from "next/navigation";
 import {api,activeRefresh} from "@/lib/api";
 import type {Job,StudioOptions,StatusItem} from "@/lib/types";
 import {Intro,NewVideoForm,HistoryTable} from "@/components/studio";
-export default function Home(){
+export default function NewVideoPage(){
   const router=useRouter();
   const {data:options,error}=useSWR<StudioOptions>("/options",api);
   const {data:status}=useSWR<StatusItem[]>("/status",api);

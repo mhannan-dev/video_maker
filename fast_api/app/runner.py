@@ -70,8 +70,14 @@ class JobRunner:
         command = [*self.command, job.topic, "--resume", str(self.store.workspace(job.id).root),
             "--duration", str(options["duration"]), "--format", options["format"], "--voice", options["voice"],
             "--language", options.get("language", "English"),
-            "--resolution", options.get("resolution", "1080p")]
-        if not options.get("subtitles_enabled", True):
+            "--resolution", options.get("resolution", "1080p"),
+            # Always explicit: a job keeps its stored rate even if FRAME_RATE changes later.
+            "--fps", str(options.get("frame_rate", 30))]
+        voiceover_enabled = options.get("voiceover_enabled", True)
+        if not isinstance(voiceover_enabled, bool):
+            raise ValueError("Saved voiceover_enabled option must be a boolean")
+        command.append("--voiceover" if voiceover_enabled else "--no-voiceover")
+        if not voiceover_enabled or not options.get("subtitles_enabled", True):
             command.append("--no-subtitles")
         provider = options.get("tts_provider", "edge")
         command += ["--tts-provider", provider]

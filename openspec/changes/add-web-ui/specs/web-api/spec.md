@@ -14,7 +14,15 @@ The API server SHALL listen on `127.0.0.1` by default and SHALL NOT require auth
 - **THEN** it accepts connections on `127.0.0.1` only
 
 ### Requirement: Create job endpoint
-`POST /api/jobs` SHALL accept `topic` (1–200 characters after trimming), `duration` (5–300 seconds), `format` (`landscape` or `vertical`), optional `voice`, and `bgm` (`random`, `none`, or a file name from `assets/bgm/`), and SHALL return `201` with the created job. Invalid input SHALL return `422` naming the invalid fields, and no job SHALL be created.
+`POST /api/jobs` SHALL accept `topic` (1–5000 Unicode code points after trimming), `duration` (5–300 seconds), `format` (`landscape` or `vertical`), optional `voice`, and `bgm` (`random`, `none`, or a file name from `assets/bgm/`), and SHALL return `201` with the created job. Invalid input SHALL return `422` naming the invalid fields, and no job SHALL be created.
+
+#### Scenario: Maximum topic length
+- **WHEN** a client posts a topic containing exactly 5000 Unicode code points after trimming
+- **THEN** the response is `201` and the full trimmed topic is preserved
+
+#### Scenario: Topic exceeds maximum length
+- **WHEN** a client posts a topic containing more than 5000 Unicode code points after trimming
+- **THEN** the response is `422` naming `topic` and no job is created
 
 #### Scenario: Valid request
 - **WHEN** a client posts `{"topic": "black holes", "duration": 15, "format": "vertical", "bgm": "random"}`

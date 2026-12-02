@@ -93,6 +93,7 @@ def voiceover(script, settings, workspace):
     if settings.tts_provider == "elevenlabs" and not settings.elevenlabs_api_key:
         raise ValueError("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
     workspace.durations.unlink(missing_ok=True)
+    workspace.set_timing_mode("measured")
     durations, waves = [], []
     for index, scene in enumerate(script["scenes"], 1):
         if settings.tts_provider == "elevenlabs":

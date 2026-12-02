@@ -7,7 +7,11 @@ Lets the creator decide, for each video, whether captions are made, how they loo
 ## ADDED Requirements
 
 ### Requirement: Subtitles on or off
-A run SHALL generate subtitles unless they are turned off by `--no-subtitles`, `SUBTITLES_ENABLED=false`, or the job option `subtitles_enabled: false`. When they are off, transcription SHALL NOT run, no captions SHALL be burned, and no SRT file SHALL be produced.
+New web/API jobs SHALL default to subtitles off when `subtitles_enabled` is omitted. Users SHALL be able to enable subtitles explicitly with `subtitles_enabled: true`. CLI runs SHALL retain their configured subtitle setting, with `--no-subtitles` disabling captions. When subtitles are off, transcription SHALL NOT run, no captions SHALL be burned, and no SRT file SHALL be produced.
+
+#### Scenario: New job without a subtitle choice
+- **WHEN** a new web/API job is created without a subtitle option
+- **THEN** subtitles are off and the job skips transcription
 
 #### Scenario: Subtitles off
 - **WHEN** a job is created with `subtitles_enabled: false`

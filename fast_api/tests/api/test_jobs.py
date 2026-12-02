@@ -212,10 +212,22 @@ def test_fifo_success_progress_and_original_flags(tmp_path, monkeypatch, databas
         assert set(a.steps.values()) == {"done"} and a.output_file.endswith(".mp4")
         command = runner.command_for(a)
         assert "--no-bgm" in command and command[command.index("--format") + 1] == "vertical"
+        assert "--voiceover" in command and "--no-voiceover" not in command
         assert command[command.index("--resolution") + 1] == "1080p"
         selected = store.create("2K", {**OPTIONS, "resolution":"1440p"})
         command = runner.command_for(selected)
         assert command[command.index("--resolution") + 1] == "1440p"
+        assert command[command.index("--fps") + 1] == "30"
+        (tmp_path / ".env").write_text(
+            "FRAME_RATE=60\nVOICEOVER_ENABLED=false\n", encoding="utf-8"
+        )
+        legacy = store.create("Legacy", OPTIONS)
+        legacy_command = runner.command_for(legacy)
+        assert legacy_command[legacy_command.index("--fps") + 1] == "30"
+        assert "--voiceover" in legacy_command
+        smooth = store.create("Smooth", {**OPTIONS, "frame_rate":60})
+        assert runner.command_for(smooth)[runner.command_for(smooth).index("--fps") + 1] == "60"
+        (tmp_path / ".env").unlink()
         with pytest.raises(ValueError, match="Cannot resume"):
             runner.resume(first.id)
         random = store.create("random", {**OPTIONS, "bgm":"random"})
@@ -225,6 +237,12 @@ def test_fifo_success_progress_and_original_flags(tmp_path, monkeypatch, databas
         (music / "song.mp3").touch()
         explicit = store.create("music", {**OPTIONS, "bgm":"song.mp3"})
         assert runner.command_for(explicit)[-1] == str((music / "song.mp3").resolve())
+        silent = store.create("Silent", {
+            **OPTIONS, "voiceover_enabled":False, "subtitles_enabled":False,
+        })
+        silent_command = runner.command_for(silent)
+        assert "--no-voiceover" in silent_command and "--voiceover" not in silent_command
+        assert "--no-subtitles" in silent_command
     finally:
         runner.close()
 
@@ -250,11 +268,34 @@ def test_failure_redaction_and_resume_skips(tmp_path, monkeypatch, database_engi
             stored = session.get(JobRecord, job.id)
             assert stored is not None and secret not in str(stored.error)
         monkeypatch.delenv("FAKE_FAIL_STEP")
+        (tmp_path / ".env").write_text("VOICEOVER_ENABLED=false\n", encoding="utf-8")
+        assert "--voiceover" in runner.command_for(failed)
         runner.resume(job.id)
         wait_for(lambda: store.get(job.id).status == "succeeded")
         resumed = store.get(job.id)
         assert all(resumed.steps[s] == "skipped" for s in ("script", "broll", "voiceover", "subtitles"))
         assert resumed.options == OPTIONS and len(resumed.attempts) == 2
+    finally:
+        runner.close()
+
+
+def test_silent_worker_marks_speech_stages_skipped(tmp_path, monkeypatch, database_engine):
+    monkeypatch.setenv("FAKE_STEP_DELAY", "0.01")
+    store = JobStore(tmp_path, database_engine)
+    runner = JobRunner(store, [sys.executable, str(FAKE)])
+    job = store.create("Silent job", {
+        **OPTIONS, "voiceover_enabled":False, "subtitles_enabled":False,
+    })
+    runner.enqueue(job)
+    runner.start()
+    try:
+        wait_for(lambda: store.get(job.id).status == "succeeded")
+        done = store.get(job.id)
+        workspace = store.workspace(job.id)
+        assert done.steps["voiceover"] == "skipped"
+        assert done.steps["subtitles"] == "skipped"
+        assert not workspace.voiceover.exists()
+        assert workspace.timing_mode_path.read_text(encoding="utf-8").strip() == "generated"
     finally:
         runner.close()
 
@@ -329,3 +370,11 @@ def test_interrupted_resumes_and_app_recovers_on_start(tmp_path, database_engine
     with TestClient(create_app(tmp_path, [sys.executable, str(FAKE)], engine=database_engine)) as client:
         assert client.app.state.store.get(job.id).status == "interrupted"
         assert client.app.state.runner.resume(job.id).status == "queued"
+
+
+def test_cli_workspace_reports_install_frame_rate(tmp_path, database_engine):
+    (tmp_path / ".env").write_text("FRAME_RATE=25\n", encoding="utf-8")
+    store = JobStore(tmp_path, database_engine)
+    old = Workspace.create(store.base, "CLI topic", datetime(2025, 1, 1))
+    write_json(old.script, {"title":"CLI title", "scenes":[{}]})
+    assert store.get(old.root.name).options["frame_rate"] == 25

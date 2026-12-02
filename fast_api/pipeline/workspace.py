@@ -108,6 +108,14 @@ class Workspace:
         return self.root / "durations.json"
 
     @property
+    def timing_mode_path(self) -> Path:
+        return self.root / "timing_mode"
+
+    @property
+    def render_fingerprint_path(self) -> Path:
+        return self.root / "render_fingerprint.json"
+
+    @property
     def voiceover(self) -> Path:
         return self.root / "audio/voiceover.wav"
 
@@ -120,6 +128,32 @@ class Workspace:
 
     def audio(self, index: int) -> Path:
         return self.root / f"audio/scene_{index:02d}.mp3"
+
+    def set_timing_mode(self, mode: str) -> None:
+        if mode not in {"measured", "generated"}:
+            raise ValueError(f"Unknown timing mode: {mode}")
+        atomic_write(self.timing_mode_path, mode + "\n")
+
+    def set_render_fingerprint(self, fingerprint: dict[str, Any]) -> None:
+        write_json(self.render_fingerprint_path, fingerprint)
+
+    def has_measured_timing(self) -> bool:
+        if not self.timing_mode_path.exists():
+            return True
+        try:
+            return self.timing_mode_path.read_text(encoding="utf-8").strip() == "measured"
+        except (OSError, UnicodeError):
+            return False
+
+    def render_matches(self, output_dir: Path | str, expected: dict[str, Any]) -> bool:
+        if not self.output_path(output_dir).is_file():
+            return False
+        if not self.render_fingerprint_path.exists():
+            return expected.get("voiceover_enabled") is True
+        try:
+            return read_json(self.render_fingerprint_path) == expected
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            return False
 
     def _run_prefix(self) -> str:
         name = self.root.name
@@ -162,13 +196,24 @@ class Workspace:
             return None
         return data
 
-    def done(self, step: str, output_dir: Path | str | None = None) -> bool:
+    def done(
+        self,
+        step: str,
+        output_dir: Path | str | None = None,
+        render_options: dict[str, Any] | None = None,
+    ) -> bool:
         """Return True when all declared outputs for step exist and are valid."""
         if step not in {"script", "broll", "voiceover", "subtitles", "render"}:
             raise ValueError(f"Unknown pipeline step: {step}")
         if self.path("pruned.json").is_file():
             if output_dir is None:
+                if step == "voiceover" and not self.has_measured_timing():
+                    return False
                 return step != "render"
+            if step == "render" and render_options is not None:
+                return self.render_matches(output_dir, render_options)
+            if step == "voiceover" and not self.has_measured_timing():
+                return False
             return self.output_path(output_dir).is_file()
 
         if step == "script":
@@ -191,6 +236,8 @@ class Workspace:
             script = self._read_valid_script()
             if script is None or not self.durations.is_file() or not self.voiceover.is_file():
                 return False
+            if not self.has_measured_timing():
+                return False
             try:
                 durations = read_json(self.durations)
             except (OSError, json.JSONDecodeError):
@@ -206,6 +253,8 @@ class Workspace:
         if step == "render":
             if output_dir is None:
                 return False
+            if render_options is not None:
+                return self.render_matches(output_dir, render_options)
             return self.output_path(output_dir).is_file()
 
         raise ValueError(f"Unknown pipeline step: {step}")

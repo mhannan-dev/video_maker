@@ -59,7 +59,8 @@ class AuthSettings:
         root = Path(project_root)
         values = {**dotenv_values(root / ".env"), **os.environ}
         app_env = str(values.get("APP_ENV") or "development").strip().lower()
-        bind_host = values.get("WEB_HOST")
+        # Same default as app.main and run.ps1: an unset WEB_HOST binds to loopback.
+        bind_host = values.get("WEB_HOST") or "127.0.0.1"
         quicklogin = _as_bool(values.get("AUTH_DEV_QUICKLOGIN_ENABLED", "false"),
                                "AUTH_DEV_QUICKLOGIN_ENABLED")
         secure = _as_bool(values.get("AUTH_COOKIE_SECURE", "true"), "AUTH_COOKIE_SECURE")

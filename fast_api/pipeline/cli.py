@@ -6,13 +6,14 @@ import shutil
 import sys
 
 from .broll import source_broll
-from .config import SecretFilter, Settings, redact
+from .config import FRAME_RATES, SecretFilter, Settings, redact
 from .media import ffmpeg_available, ffprobe_available, has_subtitles_filter
 from .paths import PROJECT_ROOT
-from .render import render_video
+from .render import render_fingerprint, render_video
 from .retention import prune_workspaces
 from .script_gen import generate_script
 from .subtitles import transcribe
+from .timing import write_non_narrated_durations
 from .tts import voiceover
 from .workspace import Workspace, read_json
 
@@ -27,10 +28,17 @@ def parser():
     result.add_argument("--format", choices=("landscape", "vertical"))
     result.add_argument("--resolution", choices=("720p", "1080p", "1440p"),
                         help="Output resolution (default: 1080p)")
+    result.add_argument("--fps", type=int, choices=FRAME_RATES, dest="frame_rate",
+                        help="Output frame rate (default: FRAME_RATE or 30)")
     result.add_argument("--tts-provider", choices=("edge", "elevenlabs"), help="Voiceover engine")
     result.add_argument("--voice")
     result.add_argument("--elevenlabs-voice", help="ElevenLabs voice ID")
     result.add_argument("--language")
+    narration = result.add_mutually_exclusive_group()
+    narration.add_argument("--voiceover", action="store_true", dest="voiceover_enabled", default=None,
+                           help="Render with narration")
+    narration.add_argument("--no-voiceover", action="store_false", dest="voiceover_enabled",
+                           help="Render without narration")
     music = result.add_mutually_exclusive_group()
     music.add_argument("--bgm", type=Path, help="Specific licensed music file")
     music.add_argument("--no-bgm", action="store_true", default=None, help="Render without background music")
@@ -42,10 +50,11 @@ def parser():
 
 def settings_overrides(args):
     return {"target_duration": args.duration, "video_format": args.format,
-            "output_resolution": args.resolution,
+            "output_resolution": args.resolution, "frame_rate": args.frame_rate,
             "tts_provider": args.tts_provider,
             "tts_voice": args.voice, "elevenlabs_voice_id": args.elevenlabs_voice,
             "language": args.language,
+            "voiceover_enabled": args.voiceover_enabled,
             "bgm_file": str(args.bgm.resolve()) if args.bgm else None,
             "bgm_disabled": args.no_bgm, "subtitles_enabled": args.subtitles_enabled}
 
@@ -53,12 +62,21 @@ def settings_overrides(args):
 def preflight(settings, workspace=None, resume=False, output_dir=None):
     problems = []
     def needed(step):
-        return not (resume and workspace is not None and workspace.done(step, output_dir))
+        return not (
+            resume
+            and workspace is not None
+            and workspace.done(step, output_dir, render_options=render_fingerprint(settings))
+        )
     if needed("script") and not settings.deepseek_api_key:
         problems.append("DEEPSEEK_API_KEY is required")
     if needed("broll") and not settings.pexels_api_key and not settings.pixabay_api_key:
         problems.append("PEXELS_API_KEY or PIXABAY_API_KEY is required")
-    if needed("voiceover") and settings.tts_provider == "elevenlabs" and not settings.elevenlabs_api_key:
+    if (
+        settings.voiceover_enabled
+        and needed("voiceover")
+        and settings.tts_provider == "elevenlabs"
+        and not settings.elevenlabs_api_key
+    ):
         problems.append("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
     if not ffmpeg_available():
         problems.append("FFmpeg must be installed and available on PATH")
@@ -83,6 +101,7 @@ def cleanup_workspace(workspace, temp_base):
 def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup=False, stages=None):
     project_root = Path(project_root).resolve()
     output_dir = project_root / "output"
+    render_options = render_fingerprint(settings)
     if stages is None:
         stages = {
             "script": lambda: generate_script(topic, settings, workspace),
@@ -98,10 +117,16 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
             raise ValueError("Cleanup is restricted to this project's assets/temp/ run directories")
         preflight(settings, workspace, resume, output_dir)
         for step in STEPS:
+            if step == "voiceover" and not settings.voiceover_enabled:
+                write_non_narrated_durations(read_json(workspace.script), settings, workspace)
+                logger.info("Skipping completed step voiceover (disabled by job options)")
+                continue
             if step == "subtitles" and not settings.subtitles_enabled:
                 logger.info("Skipping completed step subtitles (disabled by job options)")
                 continue
-            if resume and workspace.done(step, output_dir):
+            if resume and workspace.done(
+                step, output_dir, render_options=render_options
+            ):
                 logger.info("Skipping completed step %s", step)
                 continue
             logger.info("Starting step %s", step)

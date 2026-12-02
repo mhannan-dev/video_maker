@@ -7,9 +7,13 @@ from app.schemas import CreateJob
 from app.runner import JobRunner
 
 
-def test_subtitles_enabled_by_default_and_cli_override():
-    assert CreateJob(topic="Ocean").subtitles_enabled is True
+def test_new_jobs_default_to_no_subtitles_and_allow_explicit_enable():
+    assert CreateJob(topic="Ocean").subtitles_enabled is False
+    assert CreateJob(topic="Ocean", subtitles_enabled=True).subtitles_enabled is True
     assert CreateJob(topic="Ocean", subtitles_enabled=False).subtitles_enabled is False
+
+
+def test_cli_subtitle_override():
     args = cli.parser().parse_args(["Ocean", "--no-subtitles"])
     assert cli.settings_overrides(args)["subtitles_enabled"] is False
     assert Settings.load(None, environ={"SUBTITLES_ENABLED":"false"}).subtitles_enabled is False

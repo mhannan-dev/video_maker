@@ -73,13 +73,25 @@ def test_scene_count_outside_range_is_invalid():
 
 
 @pytest.mark.parametrize("duration,phrase", [(10, "exactly 2 scenes"), (20, "between 2 and 4 scenes"),
-    (5, "exactly 1 scene,")])
+    (5, "exactly 1 scene")])
 def test_prompt_states_scene_count(tmp_path, duration, phrase):
     low, _ = scene_count_range(duration)
     words = max(1, round(duration * 150 / 60))
     client = client_for(json.dumps(script(words, scenes=low)))
     generate_script("x", Settings(deepseek_api_key="fake", target_duration=duration), Workspace.create(tmp_path, "x"), client)
     assert phrase in client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+
+
+def test_prompt_requests_editorial_storytelling_and_scene_specific_visuals(tmp_path):
+    client = client_for(json.dumps(script(25, scenes=2)))
+    generate_script("x", Settings(deepseek_api_key="fake", target_duration=10), Workspace.create(tmp_path, "x"), client)
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+    assert "curiosity-driving but accurate hook" in prompt
+    assert "each scene adds a distinct beat" in prompt
+    assert "concise payoff or takeaway" in prompt
+    assert "Vary narration length to fit each beat rather than splitting it evenly" in prompt
+    assert "depicts its narration beat" in prompt
+    assert "avoid generic or repeated keywords" in prompt
 
 
 def test_wrong_scene_count_is_retried(tmp_path):

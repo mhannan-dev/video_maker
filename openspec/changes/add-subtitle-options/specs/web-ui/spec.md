@@ -3,7 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: Subtitles section on the New video form
-The New video form SHALL have a Subtitles section with an on/off control. When subtitles are on, it SHALL also show style, position, size, text colour, highlight colour (only for the highlight style), words per caption, and "Burn into video". Defaults SHALL come from the studio options. Controls other than on/off SHALL be hidden when subtitles are off.
+The New video form SHALL have a Subtitles section whose on/off control initially selects "No subtitles". When subtitles are on, it SHALL also show style, position, size, text colour, highlight colour (only for the highlight style), words per caption, and "Burn into video". Remaining caption defaults SHALL come from the studio options. Controls other than on/off SHALL be hidden when subtitles are off.
+
+#### Scenario: No subtitles by default
+- **WHEN** the user opens the New video form and creates a video without changing Subtitles
+- **THEN** "No subtitles" is selected and the request sends `subtitles_enabled: false`
 
 #### Scenario: Choose caption look
 - **WHEN** the user selects Box style, Top position and Large size, then creates a video

@@ -149,6 +149,7 @@ class JobStore:
             options={
                 "duration":settings.target_duration,
                 "format":settings.video_format,
+                "frame_rate":settings.frame_rate,
                 "voice":settings.elevenlabs_voice_id if settings.tts_provider == "elevenlabs" else settings.tts_voice,
                 "language":settings.language,
                 "tts_provider":settings.tts_provider,

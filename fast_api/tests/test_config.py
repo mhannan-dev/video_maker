@@ -16,9 +16,30 @@ def test_bgm_disabled_environment(value, expected):
     assert Settings.load(None, environ={"BGM_DISABLED": value}).bgm_disabled is expected
 
 
+@pytest.mark.parametrize("value,expected", [("true", True), ("false", False), ("0", False), ("yes", True)])
+def test_voiceover_enabled_environment(value, expected):
+    settings = Settings.load(None, environ={"VOICEOVER_ENABLED": value})
+    assert settings.voiceover_enabled is expected
+
+
+def test_voiceover_disabled_normalizes_subtitles_off():
+    settings = Settings.load(
+        None,
+        environ={"VOICEOVER_ENABLED": "false", "SUBTITLES_ENABLED": "true"},
+    )
+    assert settings.voiceover_enabled is False
+    assert settings.subtitles_enabled is False
+
+
+def test_invalid_voiceover_enabled_raises():
+    with pytest.raises(ValueError, match="VOICEOVER_ENABLED must be true or false"):
+        Settings.load(None, environ={"VOICEOVER_ENABLED": "sometimes"})
+
+
 def test_defaults_and_resolution(tmp_path):
     settings = Settings.load(tmp_path / "missing.env", {}, {})
     assert settings == Settings()
+    assert settings.voiceover_enabled is True
     assert settings.resolution == (1920, 1080)
     assert Settings(video_format="vertical").resolution == (1080, 1920)
     assert Settings(output_resolution="720p").resolution == (1280, 720)
@@ -135,3 +156,23 @@ def test_secret_redaction_in_text_and_logs():
     assert records
     assert "sk-secret-value-123" not in records[0]
     assert "[REDACTED]" in records[0]
+
+
+def test_frame_rate_default_dotenv_and_environment(tmp_path):
+    assert Settings().frame_rate == 30
+    env_file = tmp_path / ".env"
+    env_file.write_text("FRAME_RATE=25\n", encoding="utf-8")
+    assert Settings.load(env_file, {}, {}).frame_rate == 25
+    assert Settings.load(env_file, {}, {"FRAME_RATE": "60"}).frame_rate == 60
+    assert Settings.load(env_file, {"frame_rate": 24}, {"FRAME_RATE": "60"}).frame_rate == 24
+
+
+@pytest.mark.parametrize("value", ["29.97", "50", "abc", "-30"])
+def test_frame_rate_rejects_unknown_values(value):
+    with pytest.raises(ValueError, match=r"FRAME_RATE must be one of 24, 25, 30, 60"):
+        Settings.load(None, {}, {"FRAME_RATE": value})
+
+
+def test_frame_rate_rejects_direct_construction():
+    with pytest.raises(ValueError, match="FRAME_RATE"):
+        Settings(frame_rate=48)

@@ -50,6 +50,27 @@ def test_quick_login_is_idempotent_and_issues_revocable_session(
         assert client.get("/api/auth/me").status_code == 401
 
 
+@pytest.mark.parametrize("key", ["demo", "bangla", "tenant-b"])
+def test_reseeding_refreshes_email_without_replacing_user_or_workspace(database_engine, key):
+    seeder = DevQuickLoginSeeder()
+    user, workspace = seeder.seed(database_engine, key)
+    with Session(database_engine) as session, session.begin():
+        existing = session.get(UserRecord, user.id)
+        existing.email = "legacy@example.test"
+        existing.display_name = "Existing display name"
+
+    updated, existing_workspace = seeder.seed(database_engine, key)
+    assert updated.id == user.id
+    assert updated.email.endswith("@yopmail.com")
+    assert updated.display_name == "Existing display name"
+    assert existing_workspace.id == workspace.id
+    with Session(database_engine) as session:
+        assert session.get(UserRecord, user.id).email == updated.email
+        assert session.query(UserRecord).count() == 1
+        assert session.query(WorkspaceRecord).count() == 1
+        assert session.query(WorkspaceMemberRecord).count() == 1
+
+
 def test_quick_login_requires_origin_and_unsafe_routes_require_csrf(
     tmp_path, database_engine, quick_login
 ):
@@ -84,6 +105,7 @@ def test_authentication_is_required_for_studio_apis(
             assert client.get(route).status_code == 401
         assert client.post("/api/jobs", json={"topic": "Anonymous"}).status_code == 401
         assert client.post("/api/auth/dev/quick-login").status_code == 404
+        assert client.get("/api/auth/dev/accounts").status_code == 404
         with Session(database_engine) as session:
             assert session.query(UserRecord).count() == 0
 
@@ -153,3 +175,65 @@ def test_quick_login_cannot_access_another_workspace_job(
             response = client.post(f"/api/jobs/{other_job.id}/{action}")
             assert response.status_code == 404
         assert client.app.state.store.get(other_job.id).status == "queued"
+
+
+ORIGIN = {"Origin": "http://localhost:3000"}
+
+
+def test_seed_accounts_are_listed_without_identity_secrets(
+    tmp_path, database_engine, quick_login
+):
+    with TestClient(create_app(tmp_path, engine=database_engine)) as client:
+        response = client.get("/api/auth/dev/accounts")
+        assert response.status_code == 200
+        accounts = response.json()["accounts"]
+        assert [account["key"] for account in accounts] == ["demo", "bangla", "tenant-b"]
+        assert accounts[0]["email"] == DEV_EMAIL
+        assert [account["email"] for account in accounts] == [
+            "dev@yopmail.com", "bangla.creator@yopmail.com", "tenant.b@yopmail.com"
+        ]
+        for account in accounts:
+            assert set(account) == {"key", "display_name", "email", "workspace_name", "description"}
+        # Listing is read-only: nothing is seeded until someone signs in.
+        with Session(database_engine) as session:
+            assert session.query(UserRecord).count() == 0
+
+
+def test_quick_login_signs_in_the_selected_seed_account(
+    tmp_path, database_engine, quick_login
+):
+    with TestClient(create_app(tmp_path, engine=database_engine)) as client:
+        response = client.post(
+            "/api/auth/dev/quick-login", json={"account": "bangla"}, headers=ORIGIN
+        )
+        assert response.status_code == 200, response.text
+        account = client.get("/api/auth/me").json()
+        assert account["user"]["email"] == "bangla.creator@yopmail.com"
+        assert account["workspace"]["name"] == "বাংলা স্টুডিও"
+        with Session(database_engine) as session:
+            assert session.query(UserRecord).count() == 1
+            assert session.query(WorkspaceRecord).count() == 1
+
+
+def test_seed_accounts_have_separate_workspaces(tmp_path, database_engine, quick_login):
+    with TestClient(create_app(tmp_path, engine=database_engine)) as client:
+        workspaces = []
+        for key in ("demo", "tenant-b"):
+            client.cookies.clear()
+            assert client.post(
+                "/api/auth/dev/quick-login", json={"account": key}, headers=ORIGIN
+            ).status_code == 200
+            workspaces.append(client.get("/api/auth/me").json()["workspace"]["id"])
+        assert workspaces[0] != workspaces[1]
+
+
+@pytest.mark.parametrize("body", [{"account": "admin"}, {"account": "demo", "email": "x@y.z"}])
+def test_quick_login_rejects_unknown_accounts_and_identity_fields(
+    tmp_path, database_engine, quick_login, body
+):
+    with TestClient(create_app(tmp_path, engine=database_engine)) as client:
+        response = client.post("/api/auth/dev/quick-login", json=body, headers=ORIGIN)
+        assert response.status_code in {404, 422}
+        assert client.get("/api/auth/me").status_code == 401
+        with Session(database_engine) as session:
+            assert session.query(UserRecord).count() == 0

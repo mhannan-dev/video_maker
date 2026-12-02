@@ -2,10 +2,11 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 import os
 from unittest.mock import Mock
+import wave
 import pytest
 from pipeline import cli
 from pipeline.config import Settings
-from pipeline.workspace import Workspace, write_json
+from pipeline.workspace import Workspace, read_json, write_json
 
 
 def test_no_bgm_flag_and_mutual_exclusion():
@@ -13,6 +14,28 @@ def test_no_bgm_flag_and_mutual_exclusion():
     assert cli.settings_overrides(args)["bgm_disabled"] is True
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["topic", "--no-bgm", "--bgm", "track.mp3"])
+
+
+def test_voiceover_flags_override_settings_and_conflicts_are_rejected(tmp_path):
+    disabled = cli.parser().parse_args(["topic", "--no-voiceover"])
+    overrides = cli.settings_overrides(disabled)
+    assert overrides["voiceover_enabled"] is False
+    settings = Settings.load(
+        tmp_path / "missing.env",
+        overrides,
+        {"VOICEOVER_ENABLED": "true", "SUBTITLES_ENABLED": "true"},
+    )
+    assert settings.voiceover_enabled is False
+    assert settings.subtitles_enabled is False
+
+    enabled = cli.parser().parse_args(["topic", "--voiceover"])
+    assert Settings.load(
+        tmp_path / "missing.env",
+        cli.settings_overrides(enabled),
+        {"VOICEOVER_ENABLED": "false"},
+    ).voiceover_enabled is True
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["topic", "--voiceover", "--no-voiceover"])
 
 
 def test_arguments_override_settings(tmp_path):
@@ -126,6 +149,128 @@ def test_resume_preflight_does_not_require_unused_provider_credentials(monkeypat
     cli.preflight(Settings(), ws, True, tmp_path / "output")
 
 
+def test_preflight_without_voiceover_skips_tts_and_subtitle_requirements(monkeypatch):
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    monkeypatch.setattr(
+        cli,
+        "has_subtitles_filter",
+        Mock(side_effect=AssertionError("subtitle support must not be checked")),
+    )
+    settings = Settings(
+        deepseek_api_key="fake",
+        pexels_api_key="fake",
+        tts_provider="elevenlabs",
+        voiceover_enabled=False,
+        subtitles_enabled=True,
+    )
+
+    assert settings.subtitles_enabled is False
+    cli.preflight(settings)
+
+
+def test_preflight_without_voiceover_still_requires_general_dependencies(monkeypatch):
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: False)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: False)
+    with pytest.raises(RuntimeError) as error:
+        cli.preflight(Settings(voiceover_enabled=False))
+
+    message = str(error.value)
+    assert all(
+        value in message
+        for value in ("DEEPSEEK_API_KEY", "PEXELS_API_KEY", "FFmpeg", "ffprobe")
+    )
+    assert "ELEVENLABS_API_KEY" not in message
+
+
+def test_preflight_without_voiceover_still_validates_selected_bgm(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    settings = Settings(
+        deepseek_api_key="fake",
+        pexels_api_key="fake",
+        voiceover_enabled=False,
+        bgm_file=str(tmp_path / "missing.mp3"),
+    )
+
+    with pytest.raises(RuntimeError, match="BGM file does not exist"):
+        cli.preflight(settings)
+
+
+def test_non_narrated_pipeline_skips_speech_stages_and_generates_timing(monkeypatch, tmp_path, caplog):
+    ws = Workspace.create(tmp_path / "assets/temp", "topic")
+    stages = {name: Mock() for name in cli.STEPS}
+    stages["script"].side_effect = lambda: write_json(
+        ws.script, {"title": "Timing", "scenes": [{}, {}, {}]}
+    )
+
+    def render():
+        assert read_json(ws.durations) == [84 / 25, 83 / 25, 83 / 25]
+        output = ws.output_path(tmp_path / "output")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.touch()
+
+    stages["render"].side_effect = render
+    monkeypatch.setattr(cli, "preflight", lambda *args: None)
+    caplog.set_level("INFO")
+    settings = Settings(target_duration=10, frame_rate=25, voiceover_enabled=False)
+
+    assert cli.run_pipeline("topic", settings, ws, tmp_path, stages=stages) == 0
+
+    stages["voiceover"].assert_not_called()
+    stages["subtitles"].assert_not_called()
+    assert "Skipping completed step voiceover (disabled by job options)" in caplog.messages
+    assert "Skipping completed step subtitles (disabled by job options)" in caplog.messages
+
+
+def test_resume_invalidates_render_on_mode_changes_and_reuses_media(monkeypatch, tmp_path):
+    ws = ready_workspace(tmp_path)
+    output = ws.output_path(tmp_path / "output")
+    output.parent.mkdir(parents=True)
+    output.touch()
+    narrated_settings = Settings()
+    silent_settings = Settings(voiceover_enabled=False)
+    ws.set_render_fingerprint(cli.render_fingerprint(narrated_settings))
+    monkeypatch.setattr(cli, "preflight", lambda *args: None)
+
+    interrupted = {name: Mock() for name in cli.STEPS}
+    interrupted["render"].side_effect = RuntimeError("simulated render interruption")
+    assert cli.run_pipeline(
+        None, silent_settings, ws, tmp_path, resume=True, stages=interrupted
+    ) == 1
+    assert ws.timing_mode_path.read_text(encoding="utf-8").strip() == "generated"
+    assert ws.render_matches(tmp_path / "output", cli.render_fingerprint(narrated_settings))
+    interrupted["script"].assert_not_called()
+    interrupted["broll"].assert_not_called()
+    interrupted["voiceover"].assert_not_called()
+
+    silent = {name: Mock() for name in cli.STEPS}
+    def publish_silent():
+        output.touch()
+        ws.set_render_fingerprint(cli.render_fingerprint(silent_settings))
+    silent["render"].side_effect = publish_silent
+    assert cli.run_pipeline(None, silent_settings, ws, tmp_path, resume=True, stages=silent) == 0
+    silent["script"].assert_not_called()
+    silent["broll"].assert_not_called()
+    silent["voiceover"].assert_not_called()
+    silent["render"].assert_called_once()
+
+    narrated = {name: Mock() for name in cli.STEPS}
+    def synthesize_again():
+        ws.set_timing_mode("measured")
+        write_json(ws.durations, [1])
+    narrated["voiceover"].side_effect = synthesize_again
+    narrated["render"].side_effect = lambda: (
+        output.touch(), ws.set_render_fingerprint(cli.render_fingerprint(narrated_settings))
+    )
+    assert cli.run_pipeline(None, narrated_settings, ws, tmp_path, resume=True, stages=narrated) == 0
+    narrated["script"].assert_not_called()
+    narrated["broll"].assert_not_called()
+    narrated["voiceover"].assert_called_once()
+    narrated["render"].assert_called_once()
+    assert ws.timing_mode_path.read_text(encoding="utf-8").strip() == "measured"
+
+
 def test_new_run_stage_order_and_main_shim(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "preflight", lambda *a: None)
     order = []
@@ -212,3 +357,60 @@ def test_resume_of_pruned_workspace_skips_all_stages(monkeypatch, tmp_path):
 
     for stage in stages.values():
         stage.assert_not_called()
+
+
+def test_fps_flag_overrides_dotenv(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("FRAME_RATE=25\n", encoding="utf-8")
+    args = cli.parser().parse_args(["topic", "--fps", "60"])
+    assert cli.settings_overrides(args)["frame_rate"] == 60
+    assert Settings.load(env_file, cli.settings_overrides(args), {}).frame_rate == 60
+    omitted = cli.parser().parse_args(["topic"])
+    assert cli.settings_overrides(omitted)["frame_rate"] is None
+    assert Settings.load(env_file, cli.settings_overrides(omitted), {}).frame_rate == 25
+
+
+def test_fps_flag_rejects_unknown_rate():
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["topic", "--fps", "50"])
+
+
+def test_documented_audio_modes_parse_with_synthetic_local_music(monkeypatch, tmp_path):
+    music = tmp_path / "assets" / "bgm" / "synthetic.wav"
+    music.parent.mkdir(parents=True)
+    with wave.open(str(music), "wb") as track:
+        track.setnchannels(1)
+        track.setsampwidth(2)
+        track.setframerate(8000)
+        track.writeframes(b"\0\0" * 800)
+
+    music_args = cli.parser().parse_args([
+        "A short forest scene", "--duration", "10", "--no-voiceover", "--bgm", str(music)
+    ])
+    music_settings = Settings.load(
+        tmp_path / "missing.env",
+        cli.settings_overrides(music_args),
+        {"DEEPSEEK_API_KEY": "fake", "PEXELS_API_KEY": "fake"},
+    )
+    silent_args = cli.parser().parse_args([
+        "A short forest scene", "--duration", "10", "--no-voiceover", "--no-bgm"
+    ])
+    silent_settings = Settings.load(
+        tmp_path / "missing.env",
+        cli.settings_overrides(silent_args),
+        {"DEEPSEEK_API_KEY": "fake", "PEXELS_API_KEY": "fake"},
+    )
+
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    monkeypatch.setattr(
+        cli,
+        "has_subtitles_filter",
+        Mock(side_effect=AssertionError("non-narrated examples must not require libass")),
+    )
+    cli.preflight(music_settings)
+    cli.preflight(silent_settings)
+
+    assert music_settings.bgm_file == str(music.resolve())
+    assert music_settings.voiceover_enabled is False and music_settings.subtitles_enabled is False
+    assert silent_settings.bgm_disabled is True and silent_settings.voiceover_enabled is False

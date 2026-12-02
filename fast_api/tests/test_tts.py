@@ -53,6 +53,7 @@ def test_scene_assembly_gap_durations_and_concat(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.25, 2.25, 3.5]))
     durations = tts.voiceover({"scenes":[{"narration":"one"},{"narration":"two"}]}, Settings(), ws)
     assert durations == read_json(ws.durations) == [1.25, 2.25]
+    assert ws.timing_mode_path.read_text(encoding="utf-8").strip() == "measured"
     assert "apad=pad_dur=0.25" in commands[0]
     assert commands[-1][0:4] == ["-f", "concat", "-safe", "0"]
     assert ws.path("audio/concat.txt").read_text() == "file 'scene_01.wav'\nfile 'scene_02.wav'\n"

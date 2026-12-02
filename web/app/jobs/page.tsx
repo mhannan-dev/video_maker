@@ -7,5 +7,5 @@ import {HistoryTable,Intro} from "@/components/studio";
 import {Icon} from "@/components/shell";
 export default function History(){
   const {data:jobs,error}=useSWR<Job[]>("/jobs",api,{refreshInterval:activeRefresh});
-  return <><Intro eyebrow="YOUR CREATIVE COLLECTION" title="Every idea has a place." description="Pick up where you left off, or revisit something worth watching."><Link className="primary" href="/"><Icon name="plus" size={16}/>New video</Link></Intro>{jobs?<HistoryTable jobs={jobs}/>:<div className="panel loading">{error?"Your projects will appear when the backend is connected.":"Opening your project collection…"}</div>}</>;
+  return <><Intro eyebrow="YOUR CREATIVE COLLECTION" title="Every idea has a place." description="Pick up where you left off, or revisit something worth watching."><Link className="primary" href="/new/video"><Icon name="plus" size={16}/>New video</Link></Intro>{jobs?<HistoryTable jobs={jobs}/>:<div className="panel loading">{error?"Your projects will appear when the backend is connected.":"Opening your project collection…"}</div>}</>;
 }

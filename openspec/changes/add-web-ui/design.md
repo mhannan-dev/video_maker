@@ -82,7 +82,7 @@ Add `--no-bgm` to `pipeline/cli.py` in a mutually exclusive argparse group with 
 ### Frontend
 - Next.js App Router, TypeScript, Tailwind, client components. **SWR** for data fetching: `refreshInterval: 2000` while status is `queued`/`running`, off otherwise.
 - `next.config` rewrites `/api/:path*` → `${API_URL:-http://127.0.0.1:8000}/api/:path*`, so the browser sees one origin and no CORS is needed. The `<video>` element uses `/api/jobs/{id}/video`; Range headers pass through the rewrite.
-- Form: client-side validation mirrors the API rules (topic required, ≤200 chars); server 422s are mapped to fields.
+- Form: client-side validation mirrors the API rules (topic required, ≤5000 Unicode code points after trimming); its counter uses the same definition, including Bangla and emoji, and server 422s are mapped to fields.
 - Player aspect: `aspect-video` for landscape, `aspect-[9/16] max-h-[80vh]` for vertical.
 - API-unreachable: `lib/api.ts` turns network errors into an `ApiUnreachable` error; a top-level banner shows "Backend not running — start it with `.\run-web.ps1`".
 

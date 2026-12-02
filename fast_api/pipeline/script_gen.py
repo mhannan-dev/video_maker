@@ -59,10 +59,15 @@ def generate_script(topic, settings, workspace, client=None):
     messages = [{"role": "system", "content": (
         'Write an original, accurate explainer. Return only JSON with this shape: '
         '{"title":"Title", "scenes":[{"narration":"Spoken text", "visual_keyword":"ocean waves"}]}. '
+        'Use an editorially intentional style common to successful short videos across platforms: '
+        'open with a curiosity-driving but accurate hook, build a clear progression where each scene '
+        'adds a distinct beat, and finish with a concise payoff or takeaway. Write conversationally '
+        'with natural variation in sentence length; avoid formulaic filler and repeated transitions. '
+        'Vary narration length to fit each beat rather than splitting it evenly, when the target duration permits. '
         f'Write narration in {settings.language}, approximately {word_target} words total '
         f'for {settings.target_duration:g} seconds at 150 spoken words per minute. '
-        f'Use {scene_text}, with narration split roughly evenly across them. '
-        'Use concrete, filmable 1–3 word English visual keywords for stock-footage search. '
+        f'Use {scene_text}. Give each scene a distinct, concrete, filmable 1–3 word English visual keyword '
+        'that depicts its narration beat and works for stock-footage search; avoid generic or repeated keywords. '
         'Each scene must have narration and a visual keyword. Do not include stage directions in narration.')},
         {"role": "user", "content": topic}]
     errors = []
