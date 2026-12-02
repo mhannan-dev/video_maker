@@ -29,8 +29,8 @@ export function Shell({children}:{children:React.ReactNode}){
   const links=[{href:"/",label:"New video",icon:"plus"},{href:"/jobs",label:"History",icon:"history"},{href:"/setup",label:"Setup",icon:"setup"}];
   return <div className="studio-shell">
     <aside className="sidebar">
-      <Link href="/" className="wordmark" aria-label="Frame studio home"><span className="brand-symbol"><i/><i/><i/></span>frame<span className="wordmark-dot">.</span></Link>
-      <div className="workspace-chip"><span className="workspace-avatar">F</span><div><strong>My workspace</strong><small>Personal studio</small></div><span className="local-label">LOCAL</span></div>
+      <Link href="/" className="wordmark" aria-label="AI Video Maker home"><span className="brand-symbol"><i/><i/><i/></span>ai-video-maker<span className="wordmark-dot">.</span></Link>
+      <div className="workspace-chip"><span className="workspace-avatar">M</span><div><strong>My workspace</strong><small>Personal studio</small></div><span className="local-label">LOCAL</span></div>
       <p className="nav-label">CREATE SOMETHING</p>
       <nav aria-label="Main navigation">{links.map(link=><Link key={link.href} href={link.href} className={`nav-item ${(link.href==="/"?pathname==="/":pathname.startsWith(link.href))?"active":""}`}><Icon name={link.icon}/>{link.label}{link.href==="/"&&<span className="nav-plus">+</span>}</Link>)}</nav>
       <div className="sidebar-bottom"><div className="local-note"><span className={`status-dot ${error?"offline":""}`}/><div><strong>{error?"Studio disconnected":"Your local studio"}</strong><small>Videos stay on your computer</small></div></div><span className="sidebar-foot">A little idea. A new perspective.</span></div>

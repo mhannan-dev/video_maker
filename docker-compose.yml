@@ -1,3 +1,7 @@
+# Pinned so the existing `video_maker_pgdata` volume keeps being used even if the
+# folder is renamed (e.g. to ai-video-maker). Changing this starts an empty database.
+name: video_maker
+
 services:
   db:
     image: postgres:17-alpine

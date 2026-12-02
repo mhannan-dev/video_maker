@@ -1,4 +1,4 @@
-# Faceless video pipeline
+# ai-video-maker
 
 A Python command-line tool that turns a topic into a narrated MP4 with stock footage,
 music ducking and burned-in captions. It uses DeepSeek for scripts, Pexels with
@@ -8,7 +8,7 @@ and FFmpeg for editing. Videos remain local; this tool does not upload or publis
 ## Project layout
 
 ```text
-video_maker/
+ai-video-maker/
 ├── fast_api/            Python: pipeline CLI + FastAPI backend
 │   ├── pipeline/        script, B-roll, TTS, subtitles, render stages (CLI: main.py)
 │   ├── app/             FastAPI app (uvicorn app.main:app)

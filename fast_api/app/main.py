@@ -52,7 +52,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
             if owns_engine:
                 engine.dispose()
 
-    application = FastAPI(title="Frame — Video Studio", lifespan=lifespan, default_response_class=PublicJSONResponse)
+    application = FastAPI(title="AI Video Maker", lifespan=lifespan, default_response_class=PublicJSONResponse)
     application.state.project_root = root
     application.state.runner_cmd = runner_cmd
     application.state.engine = engine

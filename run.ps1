@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    One launcher for the faceless video maker.
+    One launcher for ai-video-maker.
 
 .DESCRIPTION
     .\run.ps1                 Start the web studio (FastAPI + Next.js) at http://localhost:3000
@@ -140,7 +140,7 @@ try {
     $frontendCommand = "& '$escapedNpm' run $frontScript -- --hostname localhost --port $frontendPort"
     $frontend = Start-Process -FilePath $shellPath -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-Command', "`"$frontendCommand`"") -WorkingDirectory $webDirectory -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDirectory "$logPrefix-frontend.log") -RedirectStandardError (Join-Path $logDirectory "$logPrefix-frontend.error.log")
     @{backend = $backend.Id; frontend = $frontend.Id; launcher = $PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logDirectory "$logPrefix-processes.json")
-    Write-Host "Frame studio: http://localhost:$frontendPort" -ForegroundColor Cyan
+    Write-Host "ai-video-maker studio: http://localhost:$frontendPort" -ForegroundColor Cyan
     Write-Host "Backend: $env:API_URL   Mode: $(if ($fake) {'offline demo'} else {'real pipeline'})"
     Write-Host 'Press Ctrl+C to stop both servers. Logs are in .tools/web-*.log.'
     while ($true) {
