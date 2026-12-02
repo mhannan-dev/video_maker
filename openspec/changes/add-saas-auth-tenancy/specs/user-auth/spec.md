@@ -2,45 +2,53 @@
 
 ## Purpose
 
-Provides account creation, secure sign-in and sign-out, browser sessions, and the authentication boundary that protects the hosted web studio.
+Provides managed OIDC sign-in, first-login account provisioning, secure application sessions, and the authentication boundary that protects the hosted web studio.
 
 ## ADDED Requirements
 
-### Requirement: Account registration
+### Requirement: OIDC sign-in and account provisioning
 
-The system SHALL let a visitor register with an email address and password. It SHALL normalize the email for uniqueness, reject an invalid or already-used email with a safe validation error, and reject passwords shorter than 12 or longer than 128 characters.
+The system SHALL authenticate through one operator-configured managed OIDC provider using authorization code flow with PKCE. It SHALL identify accounts by the validated issuer and subject, and SHALL create the account, personal workspace, and owner membership atomically on first successful sign-in.
 
-#### Scenario: New account
-- **WHEN** a visitor registers with a valid unused email and a 12-character password
-- **THEN** the account is created and the visitor is signed in
+#### Scenario: First successful sign-in
+- **WHEN** a visitor completes a valid OIDC flow for an identity not previously seen
+- **THEN** exactly one account and personal workspace are created and an application session is established
 
-#### Scenario: Duplicate email
-- **WHEN** a visitor registers with an email that already exists ignoring case
-- **THEN** the request is rejected and no second account is created
+#### Scenario: Returning identity
+- **WHEN** an existing OIDC identity completes a valid sign-in
+- **THEN** the existing account and workspace are used without creating duplicates
 
-#### Scenario: Weak password
-- **WHEN** a visitor registers with an 11-character password
-- **THEN** the request is rejected and no account is created
+#### Scenario: Provider failure
+- **WHEN** the provider returns an error or the identity cannot be validated
+- **THEN** no account, workspace, or application session is created
 
-### Requirement: Password storage
+### Requirement: OIDC transaction and token validation
 
-The system SHALL store only a memory-hard password hash and SHALL never store, log, or return a plaintext password or password hash.
+The system SHALL bind each OIDC callback to a short-lived, single-use state transaction and SHALL validate PKCE, nonce, signature, issuer, audience, and token expiry before accepting identity claims.
 
-#### Scenario: Password is not stored in plaintext
-- **WHEN** an account is created with password `correct horse battery staple`
-- **THEN** the stored credential is an Argon2id hash and the plaintext value appears in no database column, log line, or API response
+#### Scenario: Invalid or mismatched state
+- **WHEN** a callback has missing, expired, replayed, or mismatched state or transaction cookie
+- **THEN** it is rejected and no authenticated session is created
 
-### Requirement: Sign in and generic failure
+#### Scenario: Invalid ID token
+- **WHEN** a callback contains an ID token with an invalid signature, issuer, audience, nonce, or expiry
+- **THEN** it is rejected and no account or session is created
 
-The system SHALL authenticate an existing account by email and password. A valid pair SHALL create a session; an unknown email or wrong password SHALL return the same generic authentication error and SHALL NOT reveal whether the account exists.
+#### Scenario: Callback replay
+- **WHEN** a valid callback transaction is submitted a second time
+- **THEN** the second request is rejected
 
-#### Scenario: Valid credentials
-- **WHEN** an existing account signs in with the correct email and password
-- **THEN** a session is created and the account is returned
+### Requirement: Identity and provider-token privacy
 
-#### Scenario: Unknown or wrong password
-- **WHEN** sign-in uses an unknown email or a wrong password
-- **THEN** the response is the same generic `401` error in both cases
+The system SHALL use `(issuer, subject)` as the stable external identity and SHALL NOT automatically link accounts by email. It SHALL NOT persist provider access or refresh tokens, and SHALL NOT log or return provider secrets, authorization codes, ID tokens, or session tokens.
+
+#### Scenario: Email matches a different identity
+- **WHEN** a validated OIDC identity has an email matching another account but a different issuer or subject
+- **THEN** the system does not link the identities by email
+
+#### Scenario: Provider credentials stay private
+- **WHEN** an OIDC flow succeeds or fails
+- **THEN** provider secrets and token material are absent from API payloads and application logs
 
 ### Requirement: Server-side session lifecycle
 
@@ -72,39 +80,35 @@ The system SHALL reject state-changing authenticated requests that do not carry 
 
 ### Requirement: Authentication endpoints and current account
 
-The system SHALL expose registration, sign-in, sign-out, and current-account endpoints. The current-account endpoint SHALL return the signed-in account and active workspace, and SHALL return `401` when there is no valid session. It SHALL NOT require a CSRF token, because it is a safe read and is how the client obtains the token.
+The system SHALL expose OIDC login-start and callback routes, sign-out, and a current-account endpoint. The current-account endpoint SHALL return the signed-in account and active workspace, and SHALL return `401` when there is no valid session. It SHALL NOT require a CSRF token, because it is a safe read and is how the client obtains the token. Callback redirects SHALL use only a safe relative return path.
 
 #### Scenario: Current account
 - **WHEN** a signed-in client asks for the current account
-- **THEN** the response contains the account email, active workspace ID, and CSRF token and contains no password hash or session token
+- **THEN** the response contains the account identity, active workspace ID, and CSRF token and contains no provider token or session token
 
 #### Scenario: Anonymous current account
 - **WHEN** an anonymous client asks for the current account
 - **THEN** the response is `401`
 
-### Requirement: Sign-in throttling
+### Requirement: OIDC login-start throttling
 
-The system SHALL throttle repeated failed sign-in attempts per normalized email and client address. Throttled attempts SHALL return `429`; a successful sign-in SHALL clear the failure count for that account and address.
+The system SHALL limit creation of OIDC login transactions to 20 per client address in a rolling 15-minute window and SHALL return `429` when the limit is exceeded. Credential-attempt throttling is delegated to the configured identity provider.
 
-#### Scenario: Repeated failures
-- **WHEN** the same email and client address fail sign-in five times within the throttle window
-- **THEN** further attempts in that window return `429` even if the next password is correct
+#### Scenario: Login starts exceed the limit
+- **WHEN** a client address requests more than 20 new OIDC login transactions within 15 minutes
+- **THEN** further login-start requests return `429` until the window allows another attempt
 
-#### Scenario: Many emails from one address
-- **WHEN** one client address fails sign-in 20 times within the throttle window across any emails
-- **THEN** further attempts from that address in that window return `429`
-
-#### Scenario: Successful sign-in clears the counter
-- **WHEN** a client with fewer than the limit of failures signs in successfully
-- **THEN** its failure count is cleared
+#### Scenario: Provider handles credential failures
+- **WHEN** a user submits invalid credentials to the managed identity provider
+- **THEN** the provider handles the credential failure and the application does not receive or store the user's password
 
 ### Requirement: Browser authentication experience
 
-The web studio SHALL provide sign-in and registration screens, show the signed-in account, and offer sign-out. A visitor without a valid session SHALL be redirected to sign-in instead of seeing job data, and a `401` from a protected request SHALL return the browser to sign-in.
+The web studio SHALL provide a sign-in screen that starts the configured provider flow, show the signed-in account, and offer sign-out. A visitor without a valid session SHALL be redirected to sign-in instead of seeing job data, and a `401` from a protected request SHALL return the browser to sign-in.
 
 #### Scenario: Anonymous visitor
 - **WHEN** an anonymous visitor opens the studio
-- **THEN** the browser shows sign-in and makes no job request that renders protected data
+- **THEN** the browser shows a provider sign-in action and makes no job request that renders protected data
 
 #### Scenario: Session expires during use
 - **WHEN** a protected API request returns `401`
@@ -113,3 +117,27 @@ The web studio SHALL provide sign-in and registration screens, show the signed-i
 #### Scenario: Sign out from the studio
 - **WHEN** the signed-in user chooses sign-out
 - **THEN** the session ends and the studio returns to sign-in
+
+#### Scenario: Local sign-out leaves provider session
+- **WHEN** a signed-in user signs out of the web studio
+- **THEN** the application session is revoked even if the identity provider maintains its own browser session
+
+### Requirement: Development-only quick login
+
+The system SHALL provide an idempotent synthetic-user seeder and a quick-login route only when explicitly enabled in development or test on a loopback bind address. It SHALL use the normal application session and API authorization flow, and SHALL refuse to start if quick-login is enabled in production or on a non-loopback bind address.
+
+#### Scenario: Enabled local quick login
+- **WHEN** quick-login is enabled in development or test and the server binds to loopback
+- **THEN** the quick-login route seeds or reuses only the synthetic identity and issues normal session and CSRF cookies
+
+#### Scenario: Disabled quick login
+- **WHEN** quick-login is disabled
+- **THEN** the quick-login route is unavailable and no synthetic identity is created
+
+#### Scenario: Unsafe quick-login configuration
+- **WHEN** quick-login is enabled in production or with a non-loopback bind address
+- **THEN** application startup fails closed before serving requests
+
+#### Scenario: Seeder runs repeatedly
+- **WHEN** the developer seeder runs more than once
+- **THEN** it reuses the same synthetic identity and personal workspace without creating duplicates

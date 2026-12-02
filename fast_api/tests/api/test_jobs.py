@@ -2,6 +2,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 
@@ -101,6 +102,26 @@ def test_cli_runs_are_imported_refreshed_and_managed_on_resume(tmp_path, databas
     queued = runner.resume(incomplete_job.id)
     assert queued.status == "queued" and queued.source == "ui"
     assert store.get(incomplete_job.id).source == "ui"
+
+
+def test_pruned_cli_workspace_discovers_as_successfully_complete(tmp_path, database_engine):
+    store = JobStore(tmp_path, database_engine)
+    workspace = Workspace.create(store.base, "Pruned CLI run")
+    write_json(workspace.script, {
+        "title": "Pruned CLI run",
+        "scenes": [{"narration": "Hello", "visual_keyword": "forest"}],
+    })
+    output = workspace.output_path(tmp_path / "output")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.touch()
+    write_json(workspace.path("pruned.json"), {"bytes_freed": 123})
+    for folder in ("clips", "audio", "render"):
+        shutil.rmtree(workspace.path(folder))
+
+    discovered = store._discover(workspace)
+
+    assert discovered.status == "succeeded"
+    assert set(discovered.steps.values()) == {"done"}
 
 
 def test_job_json_import_is_idempotent_preserves_database_and_files(tmp_path, database_engine):

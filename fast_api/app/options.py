@@ -7,6 +7,7 @@ import httpx
 import hashlib
 from pipeline.config import Settings
 from pipeline import media
+from .audio_library import track_info
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
 
@@ -65,7 +66,7 @@ class OptionService:
         files = bgm_files(self.root)
         eleven_voices = await self.elevenlabs_voices(settings)
         music = Path(settings.bgm_file).name if settings.bgm_file and Path(settings.bgm_file).name in files else "random"
-        return {"voices":self.cached_voices, "bgm_files":files, "duration_presets":[10,15,20,30,60],
+        return {"voices":self.cached_voices, "bgm_files":files, "bgm_metadata":[info for name in files if (info := track_info(self.root, name))], "duration_presets":[10,15,20,30,60],
             "resolution_presets":[{"value":"720p","label":"HD · 720p"},
                                   {"value":"1440p","label":"2K · 1440p"}],
             "defaults":{"duration":settings.target_duration, "format":settings.video_format,

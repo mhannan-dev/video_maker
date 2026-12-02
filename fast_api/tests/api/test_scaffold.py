@@ -1,6 +1,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,6 +30,55 @@ def test_database_startup_order(tmp_path, database_engine, monkeypatch):
     monkeypatch.setattr(application.state.runner, "start", lambda: events.append("worker"))
     with TestClient(application):
         assert events == ["wait", "migrate", "import", "recover", "worker"]
+
+
+def test_retention_thread_runs_on_startup_repeats_and_stops(
+    tmp_path, database_engine, monkeypatch
+):
+    import app.main as main_module
+
+    monkeypatch.delenv("TEMP_RETENTION_DAYS", raising=False)
+    calls = []
+    first_run, second_run = threading.Event(), threading.Event()
+
+    def prune(*args):
+        calls.append(args)
+        (first_run if len(calls) == 1 else second_run).set()
+
+    monkeypatch.setattr(main_module, "prune_workspaces", prune)
+    application = create_app(
+        tmp_path,
+        engine=database_engine,
+        retention_interval_seconds=0.02,
+    )
+    thread = application.state.retention_thread
+    with TestClient(application):
+        assert first_run.wait(1)
+        assert second_run.wait(1)
+        assert calls[0] == (
+            tmp_path / "assets/temp",
+            tmp_path / "output",
+            20,
+        )
+    assert not thread.is_alive()
+
+
+def test_retention_thread_logs_cleanup_errors_without_failing_startup(
+    tmp_path, database_engine, monkeypatch, caplog
+):
+    import app.main as main_module
+
+    attempted = threading.Event()
+
+    def fail_cleanup(*args):
+        attempted.set()
+        raise OSError("simulated cleanup failure")
+
+    monkeypatch.setattr(main_module, "prune_workspaces", fail_cleanup)
+    application = create_app(tmp_path, engine=database_engine)
+    with TestClient(application):
+        assert attempted.wait(1)
+    assert "Temporary workspace cleanup failed: simulated cleanup failure" in caplog.text
 
 
 def test_database_startup_failure_is_safe_and_actionable(tmp_path, monkeypatch):

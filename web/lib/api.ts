@@ -11,9 +11,19 @@ export class ActionError extends Error {
 }
 export async function api<T>(path:string, init:RequestInit={}):Promise<T>{
   let response:Response;
-  try {response=await fetch(`/api${path}`,{...init,headers:{"Content-Type":"application/json",...init.headers}});}
+  const headers=new Headers(init.headers);
+  if(init.body&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");
+  const method=(init.method||"GET").toUpperCase();
+  if(method!=="GET"&&method!=="HEAD"&&typeof document!=="undefined"){
+    const csrf=document.cookie.split("; ").find(cookie=>cookie.startsWith("vm_csrf="))?.slice("vm_csrf=".length);
+    if(csrf)headers.set("X-CSRF-Token",decodeURIComponent(csrf));
+  }
+  try {response=await fetch(`/api${path}`,{...init,headers});}
   catch {throw new ApiUnreachable();}
   if(response.status>=500) throw new ApiUnreachable();
+  if(response.status===401&&path!=="/auth/me"&&typeof window!=="undefined"){
+    window.dispatchEvent(new Event("auth:unauthorized"));
+  }
   const body=await response.json().catch(()=>null);
   if(response.status===422){
     const fields:Record<string,string>={};

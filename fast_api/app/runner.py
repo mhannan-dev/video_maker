@@ -71,6 +71,8 @@ class JobRunner:
             "--duration", str(options["duration"]), "--format", options["format"], "--voice", options["voice"],
             "--language", options.get("language", "English"),
             "--resolution", options.get("resolution", "1080p")]
+        if not options.get("subtitles_enabled", True):
+            command.append("--no-subtitles")
         provider = options.get("tts_provider", "edge")
         command += ["--tts-provider", provider]
         if provider == "elevenlabs":

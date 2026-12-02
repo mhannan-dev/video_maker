@@ -102,6 +102,14 @@ replace existing provider keys). The local development defaults are
 outside this machine. `DATABASE_URL`, when uncommented and set, overrides the
 individual connection fields.
 
+The web API requires a signed-in session. For an explicitly opted-in local
+development session, set `AUTH_DEV_QUICKLOGIN_ENABLED=true` in `.env` and restart
+`.\run.ps1`; the launcher shows the quick-login button only for that setting.
+Quick login creates a synthetic test identity, is restricted to development or
+test mode on loopback, and is forcibly disabled by `.\run.ps1 --prod`. Leave it
+disabled outside local development. Existing jobs remain stored but are not
+visible in a workspace until explicitly assigned.
+
 Manage the database from the repository root:
 
 ```powershell
@@ -119,6 +127,23 @@ backend.
 Older CLI workspaces lack saved option metadata, so their displayed
 duration/voice/format use the current configuration; managed web jobs retain
 their original options.
+
+### Temporary workspace retention
+
+`TEMP_RETENTION_DAYS` controls automatic cleanup of completed runs and defaults
+to `20`; set it to `0` to disable cleanup. A run is eligible when its final MP4
+is older than the configured number of days and, if it has a `job.json`, that
+file reports a succeeded status. Older CLI runs without `job.json` can also be
+cleaned.
+Cleanup removes only the run's `clips/`, `audio/` and `render/` intermediates.
+It keeps the workspace, job history, logs, scripts, subtitles and source/licence
+records, and never deletes files from `output/`.
+
+Cleanup runs before every CLI run and once when the web backend starts, then
+every 24 hours. Starting any CLI run triggers cleanup; the web backend also
+cleans automatically. If you manually delete an old run's final MP4, its
+workspace no longer counts as completed; resuming it may need to regenerate
+the deleted intermediates.
 
 Frontend checks, from `web/`:
 
@@ -150,12 +175,11 @@ cd fast_api
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-From another terminal, these read-only checks need no API keys:
+From another terminal, the health check is public; studio endpoints require a
+valid session and CSRF token:
 
 ```powershell
 curl.exe http://127.0.0.1:8000/api/health
-curl.exe http://127.0.0.1:8000/api/jobs
-curl.exe http://127.0.0.1:8000/api/status
 ```
 
 | Endpoint | Result |
@@ -172,11 +196,12 @@ curl.exe http://127.0.0.1:8000/api/status
 | `GET /api/jobs/{id}/video` | MP4 with range requests for seeking |
 | `GET /api/jobs/{id}/video?download=1` | MP4 attachment |
 
-The API binds to `127.0.0.1:8000` by default and has **no authentication**.
-Keep it local: anyone who can reach it can start jobs and spend provider credits.
-`run.ps1` reads `WEB_HOST` and `WEB_PORT` when starting the backend; changing
-`WEB_HOST` is an explicit choice to change its listening address. No CORS is
-enabled: the frontend proxies `/api` requests to the backend on the same origin.
+The API binds to `127.0.0.1:8000` by default. `GET /api/health` is public;
+options, status, jobs, sources, and media require a valid session, and state
+changes require a session-bound CSRF token. `run.ps1` reads `WEB_HOST` and
+`WEB_PORT` when starting the backend; changing `WEB_HOST` is an explicit choice
+to change its listening address. No CORS is enabled: the frontend proxies `/api`
+requests to the backend on the same origin.
 
 ## Prerequisites
 
@@ -411,3 +436,22 @@ AI-written text also needs factual and editorial review. YouTube may reject
 reused, repetitive or mass-produced content for monetization even if you have
 permission to use every component. Add original editorial value and review the
 platform's current policies before publishing.
+
+### Subtitle generation
+
+When creating a video, choose **Subtitles → Generate subtitles** (default) or
+**No subtitles**. The choice is saved with the job and reused on resume.
+Disabling subtitles skips transcription and renders without burned-in captions.
+CLI runs can use `--no-subtitles`; `SUBTITLES_ENABLED=false` sets the CLI default.
+
+### YouTube Audio Library music
+
+In the video form, expand **Use YouTube Audio Library music** under Background music.
+Open the official library, download an MP3 in YouTube Studio, then import it here
+(up to 20 MB). Supply the track title, artist and any required attribution copied
+from YouTube. Imported tracks are immediately selectable and remain in the local
+music list. Credits are saved with the job and shown for copying into the video
+description; publishing or inserting credits into YouTube is not automatic.
+This is a user-upload workflow, not a live YouTube catalogue or automatic downloader.
+Licence details are supplied by the user; check the original track terms.
+Required credits are saved for imported tracks chosen randomly as well as explicitly.

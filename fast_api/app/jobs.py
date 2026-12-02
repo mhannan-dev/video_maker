@@ -16,6 +16,7 @@ from .db import JobRecord, JobSourceRecord, persist_job_record
 
 STEPS = ("script", "broll", "voiceover", "subtitles", "render")
 JOB_ID = re.compile(r"^\d{8}-\d{6}_[a-z0-9-]+(_\d+)?$")
+_UNSET = object()
 
 
 def now():
@@ -88,9 +89,11 @@ class JobStore:
             raise KeyError("Unknown job")
         return Workspace(directory)
 
-    def _values(self, job):
+    def _values(self, job, workspace_id=_UNSET):
         clean = Job(**job.public())
         values = clean.public()
+        if workspace_id is not _UNSET:
+            values["workspace_id"] = workspace_id
         values["created_at"] = _parse_timestamp(clean.created_at)
         values["updated_at"] = _parse_timestamp(clean.updated_at)
         return clean, values
@@ -115,18 +118,18 @@ class JobStore:
             queue_generation=record.queue_generation,
         )
 
-    def save(self, job):
+    def save(self, job, workspace_id=_UNSET):
         with self.lock:
             self._workspace_directory(job.id)
-            clean, values = self._values(job)
+            clean, values = self._values(job, workspace_id)
             persist_job_record(self.engine, values)
             return deepcopy(clean)
 
-    def create(self, topic, options):
+    def create(self, topic, options, workspace_id=None):
         with self.lock:
             workspace = Workspace.create(self.base, redact(topic))
             job = Job(id=workspace.root.name, topic=redact(topic), options=scrub(options))
-            return self.save(job)
+            return self.save(job, workspace_id=workspace_id)
 
     def _discover(self, workspace):
         try:
@@ -295,6 +298,41 @@ class JobStore:
                     select(JobRecord).order_by(JobRecord.created_at.desc(), JobRecord.id.desc())
                 ).all()
             return [self._from_record(record) for record in records]
+
+    def list_for_workspace(self, workspace_id):
+        with Session(self.engine) as session:
+            records = session.scalars(
+                select(JobRecord)
+                .where(JobRecord.workspace_id == workspace_id)
+                .order_by(JobRecord.created_at.desc(), JobRecord.id.desc())
+            ).all()
+        return [self._from_record(record) for record in records]
+
+    def get_for_workspace(self, job_id, workspace_id):
+        self._workspace_directory(job_id)
+        with Session(self.engine) as session:
+            record = session.scalar(
+                select(JobRecord).where(
+                    JobRecord.id == job_id,
+                    JobRecord.workspace_id == workspace_id,
+                )
+            )
+        if record is None:
+            raise KeyError("Unknown job")
+        return self.get(job_id)
+
+    def sources_for_workspace(self, job_id, workspace_id):
+        self._workspace_directory(job_id)
+        with Session(self.engine) as session:
+            owned_id = session.scalar(
+                select(JobRecord.id).where(
+                    JobRecord.id == job_id,
+                    JobRecord.workspace_id == workspace_id,
+                )
+            )
+        if owned_id is None:
+            raise KeyError("Unknown job")
+        return self.sources(job_id)
 
     def recover(self):
         with self.lock:

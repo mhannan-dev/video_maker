@@ -1,11 +1,14 @@
 """FastAPI application factory; the CLI remains the video execution boundary."""
 from contextlib import asynccontextmanager
+import logging
 import os
 from pathlib import Path
 import json
 import sys
+import random
+from threading import Event, Thread
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
@@ -13,11 +16,28 @@ from .jobs import JobStore, scrub
 from .runner import JobRunner
 from .options import OptionService, bgm_files
 from .schemas import CreateJob
+from .audio_library import ImportTrack, import_track, track_info, MAX_REQUEST_BYTES
+from pydantic import ValidationError
 from .db import make_engine, upgrade_to_head, wait_for_database
+from .auth import (
+    AuthContext,
+    AuthSettings,
+    CSRF_COOKIE,
+    SESSION_COOKIE,
+    create_session,
+    csrf_matches,
+    origin_is_allowed,
+    request_is_loopback,
+    resolve_session,
+    revoke_session,
+    rotate_csrf_token,
+)
+from .seeders import DevQuickLoginSeeder
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from pipeline.config import redact
+from pipeline.config import Settings, redact
 from pipeline.paths import CODE_ROOT, PROJECT_ROOT
+from pipeline.retention import prune_workspaces
 from pipeline.workspace import read_json
 
 
@@ -27,16 +47,38 @@ class PublicJSONResponse(JSONResponse):
 
 WEB_HOST = os.environ.get("WEB_HOST", "127.0.0.1")
 WEB_PORT = int(os.environ.get("WEB_PORT", "8000"))
+logger = logging.getLogger(__name__)
 
 
-def create_app(project_root=None, runner_cmd=None, engine=None):
+def create_app(project_root=None, runner_cmd=None, engine=None, retention_interval_seconds=86400):
     root = Path(project_root or PROJECT_ROOT).resolve()
+    auth_settings = AuthSettings.load(root)
+    retention_days = Settings.load(root / ".env").temp_retention_days
+    if retention_interval_seconds <= 0:
+        raise ValueError("retention_interval_seconds must be greater than zero")
     owns_engine = engine is None
     if engine is None:
         engine = make_engine(project_root=root)
     fake = os.environ.get("VIDEO_UI_FAKE_PIPELINE") == "1"
     if runner_cmd is None and fake:
         runner_cmd = [sys.executable, str(CODE_ROOT / "tests/fixtures/fake_pipeline.py")]
+
+    retention_stop = Event()
+
+    def retention_loop():
+        while not retention_stop.is_set():
+            try:
+                prune_workspaces(root / "assets/temp", root / "output", retention_days)
+            except Exception as error:
+                logger.warning("Temporary workspace cleanup failed: %s", redact(error))
+            if retention_stop.wait(retention_interval_seconds):
+                break
+
+    retention_thread = Thread(
+        target=retention_loop,
+        name="temp-retention",
+        daemon=True,
+    )
 
     @asynccontextmanager
     async def lifespan(application):
@@ -46,8 +88,12 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
             store.import_files()
             store.recover()
             runner.start()
+            retention_thread.start()
             yield
         finally:
+            retention_stop.set()
+            if retention_thread.ident is not None:
+                retention_thread.join()
             application.state.runner.close()
             if owns_engine:
                 engine.dispose()
@@ -56,6 +102,10 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
     application.state.project_root = root
     application.state.runner_cmd = runner_cmd
     application.state.engine = engine
+    application.state.auth_settings = auth_settings
+    application.state.retention_stop = retention_stop
+    application.state.retention_thread = retention_thread
+    application.state.dev_quicklogin_seeder = DevQuickLoginSeeder()
     application.state.store = JobStore(root, engine)
     application.state.runner = JobRunner(application.state.store, runner_cmd)
     application.state.options = OptionService(root, fake)
@@ -66,9 +116,27 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
         response = await request_validation_exception_handler(request, error)
         return PublicJSONResponse(json.loads(response.body), status_code=422)
 
-    def job_or_404(job_id):
+    def current_auth(request: Request) -> AuthContext:
+        context = resolve_session(engine, request.cookies.get(SESSION_COOKIE))
+        if context is None:
+            raise HTTPException(401, "Authentication required")
+        return context
+
+    def require_csrf(request: Request, context: AuthContext = Depends(current_auth)):
+        if (
+            not origin_is_allowed(request, auth_settings)
+            or not csrf_matches(
+                context,
+                request.cookies.get(CSRF_COOKIE),
+                request.headers.get("x-csrf-token"),
+            )
+        ):
+            raise HTTPException(403, "CSRF validation failed")
+        return context
+
+    def job_or_404(job_id, workspace_id):
         try:
-            return store.get(job_id)
+            return store.get_for_workspace(job_id, workspace_id)
         except (KeyError, ValueError, OSError):
             raise HTTPException(404, "Job not found") from None
 
@@ -95,48 +163,165 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
             )
         return {"status":"ok", "database":"ok"}
 
+    @application.post("/api/auth/dev/quick-login")
+    def dev_quick_login(request: Request):
+        if (
+            not auth_settings.dev_quicklogin_enabled
+            or not request_is_loopback(request, auth_settings.app_env)
+        ):
+            raise HTTPException(404, "Not found")
+        if not origin_is_allowed(request, auth_settings):
+            raise HTTPException(403, "Request origin is not allowed")
+        user, workspace = application.state.dev_quicklogin_seeder.seed(engine)
+        session_token, csrf_token = create_session(
+            engine,
+            user.id,
+            workspace.id,
+            auth_settings.session_ttl_seconds,
+        )
+        response = JSONResponse({
+            "user": {
+                "email": user.email,
+                "display_name": user.display_name,
+            },
+            "workspace": {"id": workspace.id, "name": workspace.name},
+        })
+        response.set_cookie(
+            SESSION_COOKIE,
+            session_token,
+            max_age=auth_settings.session_ttl_seconds,
+            httponly=True,
+            secure=auth_settings.cookie_secure,
+            samesite="lax",
+            path="/",
+        )
+        response.set_cookie(
+            CSRF_COOKIE,
+            csrf_token,
+            max_age=auth_settings.session_ttl_seconds,
+            httponly=False,
+            secure=auth_settings.cookie_secure,
+            samesite="lax",
+            path="/",
+        )
+        return response
+
+    @application.get("/api/auth/me")
+    def get_current_account(request: Request, context: AuthContext = Depends(current_auth)):
+        csrf_token = request.cookies.get(CSRF_COOKIE)
+        if not csrf_matches(context, csrf_token, csrf_token):
+            csrf_token = rotate_csrf_token(engine, context.session_id)
+            response = JSONResponse({
+                "user": {
+                    "email": context.email,
+                    "display_name": context.display_name,
+                },
+                "workspace": {
+                    "id": context.workspace_id,
+                    "name": context.workspace_name,
+                },
+                "csrf_token": csrf_token,
+            })
+            response.set_cookie(
+                CSRF_COOKIE,
+                csrf_token,
+                max_age=auth_settings.session_ttl_seconds,
+                httponly=False,
+                secure=auth_settings.cookie_secure,
+                samesite="lax",
+                path="/",
+            )
+            return response
+        return {
+            "user": {
+                "email": context.email,
+                "display_name": context.display_name,
+            },
+            "workspace": {
+                "id": context.workspace_id,
+                "name": context.workspace_name,
+            },
+            "csrf_token": csrf_token,
+        }
+
+    @application.post("/api/auth/logout")
+    def logout(context: AuthContext = Depends(require_csrf)):
+        revoke_session(engine, context.session_id)
+        response = JSONResponse({"status": "signed_out"})
+        response.delete_cookie(
+            SESSION_COOKIE, path="/", secure=auth_settings.cookie_secure,
+            httponly=True, samesite="lax",
+        )
+        response.delete_cookie(
+            CSRF_COOKIE, path="/", secure=auth_settings.cookie_secure,
+            httponly=False, samesite="lax",
+        )
+        return response
+
     @application.get("/api/options")
-    async def get_options():
+    async def get_options(_context: AuthContext = Depends(current_auth)):
         return await options.options()
 
     @application.get("/api/status")
-    def get_status():
+    def get_status(_context: AuthContext = Depends(current_auth)):
         return options.status()
 
+    @application.post("/api/music/youtube/import", status_code=201)
+    async def import_youtube_music(request: Request, _context: AuthContext = Depends(require_csrf)):
+        content = bytearray()
+        async for chunk in request.stream():
+            if len(content) + len(chunk) > MAX_REQUEST_BYTES:
+                raise HTTPException(413, "Choose an MP3 smaller than 20 MB")
+            content.extend(chunk)
+        try:
+            body = ImportTrack.model_validate_json(content)
+        except ValidationError as error:
+            raise RequestValidationError([{"loc":("body",*item["loc"]),"msg":item["msg"],"type":item["type"]} for item in error.errors()]) from None
+        try:
+            return import_track(root, body)
+        except ValueError as error:
+            raise RequestValidationError([{"loc":("body","file"),"msg":redact(error),"type":"value_error"}]) from None
+
     @application.post("/api/jobs", status_code=201)
-    def create_job(body: CreateJob):
+    def create_job(body: CreateJob, context: AuthContext = Depends(require_csrf)):
         if body.bgm not in {"random", "none"} and body.bgm not in bgm_files(root):
             raise RequestValidationError([{"type":"value_error", "loc":("body","bgm"),
                 "msg":"Choose a music file from the available list", "input":body.bgm}])
         settings = options.settings()
         provider = body.tts_provider or settings.tts_provider
+        selected_bgm = body.bgm
+        available_music = bgm_files(root)
+        if selected_bgm == "random" and available_music:
+            selected_bgm = random.choice(available_music)
+        music_info = track_info(root, selected_bgm) or {}
         job = store.create(body.topic, {"duration":body.duration, "format":body.format,
-            "resolution":body.resolution,
+            "resolution":body.resolution, "subtitles_enabled":body.subtitles_enabled,
             "voice":body.voice or (settings.elevenlabs_voice_id if provider=="elevenlabs" else settings.tts_voice),
             "tts_provider":provider, "elevenlabs_model_id":settings.elevenlabs_model_id,
-            "language":settings.language, "bgm":body.bgm, "demo_mode":fake})
+            "language":settings.language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},
+            workspace_id=context.workspace_id)
         runner.enqueue(job)
         return public(job)
 
     @application.get("/api/jobs")
-    def list_jobs():
-        return [public(job) for job in store.list()]
+    def list_jobs(context: AuthContext = Depends(current_auth)):
+        return [public(job) for job in store.list_for_workspace(context.workspace_id)]
 
     @application.get("/api/jobs/{job_id}")
-    def get_job(job_id: str):
-        return public(job_or_404(job_id), with_log=True)
+    def get_job(job_id: str, context: AuthContext = Depends(current_auth)):
+        return public(job_or_404(job_id, context.workspace_id), with_log=True)
 
     @application.post("/api/jobs/{job_id}/cancel")
-    def cancel_job(job_id: str):
-        job_or_404(job_id)
+    def cancel_job(job_id: str, context: AuthContext = Depends(require_csrf)):
+        job_or_404(job_id, context.workspace_id)
         try:
             return public(runner.cancel(job_id), with_log=True)
         except ValueError as error:
             raise HTTPException(409, redact(error)) from None
 
     @application.post("/api/jobs/{job_id}/resume")
-    def resume_job(job_id: str):
-        job = job_or_404(job_id)
+    def resume_job(job_id: str, context: AuthContext = Depends(require_csrf)):
+        job = job_or_404(job_id, context.workspace_id)
         if bool(job.options.get("demo_mode", False)) != fake:
             raise HTTPException(409, "Restart the studio in the job's original demo or real mode before resuming it")
         try:
@@ -145,9 +330,9 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
             raise HTTPException(409, redact(error)) from None
 
     @application.get("/api/jobs/{job_id}/sources")
-    def get_sources(job_id: str):
-        job_or_404(job_id)
-        records = store.sources(job_id)
+    def get_sources(job_id: str, context: AuthContext = Depends(current_auth)):
+        job_or_404(job_id, context.workspace_id)
+        records = store.sources_for_workspace(job_id, context.workspace_id)
         if records:
             return records
         try:
@@ -157,8 +342,8 @@ def create_app(project_root=None, runner_cmd=None, engine=None):
         return read_json(path) if path.is_file() else []
 
     @application.get("/api/jobs/{job_id}/video")
-    def video(job_id: str, download: bool = False):
-        job = job_or_404(job_id)
+    def video(job_id: str, download: bool = False, context: AuthContext = Depends(current_auth)):
+        job = job_or_404(job_id, context.workspace_id)
         try:
             store.workspace(job.id)
         except KeyError:

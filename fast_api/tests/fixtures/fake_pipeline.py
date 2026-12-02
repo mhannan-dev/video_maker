@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--elevenlabs-voice")
     parser.add_argument("--language")
     parser.add_argument("--bgm")
+    parser.add_argument("--no-subtitles", action="store_true")
     parser.add_argument("--no-bgm", action="store_true")
     args = parser.parse_args()
     workspace = Workspace(args.resume)
@@ -38,6 +39,9 @@ def main():
         atomic_write(workspace.path("grandchild.pid"), str(child.pid))
     try:
         for step in STEPS:
+            if step == "subtitles" and args.no_subtitles:
+                print("INFO Skipping completed step subtitles (disabled by job options)", file=sys.stderr, flush=True)
+                continue
             if workspace.done(step, output_dir):
                 print(f"INFO Skipping completed step {step}", file=sys.stderr, flush=True)
                 continue

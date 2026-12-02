@@ -77,7 +77,7 @@ def mix_command(video, voiceover, bgm, destination, duration, settings):
                  "[voice][ducked]amix=inputs=2:duration=first:normalize=0[audio];")
     else:
         graph = "[1:a]anull[audio];"
-    graph += f"[0:v]{subtitle_filter(settings)}[video]"
+    graph += f"[0:v]{subtitle_filter(settings) if settings.subtitles_enabled else 'null'}[video]"
     return args + ["-filter_complex", graph, "-map", "[video]", "-map", "[audio]", "-t", str(duration),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(destination)]
@@ -100,7 +100,8 @@ def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
         fitted.append(path)
     video = workspace.path("render/video_noaudio.mp4")
     concat_scenes(workspace, fitted, video)
-    atomic_write(workspace.path("render/subs.srt"), workspace.subtitles.read_text(encoding="utf-8"))
+    if settings.subtitles_enabled:
+        atomic_write(workspace.path("render/subs.srt"), workspace.subtitles.read_text(encoding="utf-8"))
     font_copy = workspace.path("render/fonts")
     font_copy.mkdir(exist_ok=True)
     for font in Path(fonts_dir).glob("*"):

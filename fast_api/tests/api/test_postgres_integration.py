@@ -31,7 +31,7 @@ def _wait_for_job(client, job_id, status):
     raise AssertionError(f"Job did not reach {status}")
 
 
-def test_postgres_migration_lifecycle_restart_and_alembic_check(tmp_path, monkeypatch):
+def test_postgres_migration_lifecycle_restart_and_alembic_check(tmp_path, monkeypatch, quick_login):
     docker = shutil.which("docker")
     if not docker:
         pytest.skip("Docker CLI is unavailable")
@@ -77,6 +77,7 @@ def test_postgres_migration_lifecycle_restart_and_alembic_check(tmp_path, monkey
             tmp_path, [sys.executable, str(FAKE)], engine=test_engine
         )
         with TestClient(application) as client:
+            quick_login(client)
             created = client.post("/api/jobs", json={
                 "topic":"Postgres integration",
                 "duration":15,
@@ -89,9 +90,11 @@ def test_postgres_migration_lifecycle_restart_and_alembic_check(tmp_path, monkey
             workspace.sources.unlink()
             assert len(client.get(f"/api/jobs/{completed['id']}/sources").json()) == 1
 
+            workspace_id = client.get("/api/auth/me").json()["workspace"]["id"]
             interrupted = client.app.state.store.create(
                 "Crash recovery",
                 {"duration":15, "format":"landscape", "voice":"aria", "bgm":"none"},
+                workspace_id=workspace_id,
             )
             interrupted.status = "running"
             interrupted.attempts.append({"started_at":"before restart", "ended_at":None, "exit_code":None})
@@ -101,6 +104,7 @@ def test_postgres_migration_lifecycle_restart_and_alembic_check(tmp_path, monkey
             tmp_path, [sys.executable, str(FAKE)], engine=test_engine
         )
         with TestClient(restarted_app) as client:
+            quick_login(client)
             assert client.get(f"/api/jobs/{interrupted.id}").json()["status"] == "interrupted"
 
         test_engine.dispose()

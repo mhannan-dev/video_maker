@@ -12,7 +12,7 @@ from dotenv import dotenv_values
 
 _secrets: set[str] = set()
 
-_INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words"}
+_INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days"}
 _FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
 _SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key")
 _OUTPUT_RESOLUTIONS = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)}
@@ -55,7 +55,7 @@ class SecretFilter(logging.Filter):
 def _coerce_value(field_name: str, raw: Any) -> Any:
     if raw is None:
         return None
-    if field_name == "bgm_disabled":
+    if field_name in {"bgm_disabled", "subtitles_enabled"}:
         if isinstance(raw, bool):
             return raw
         value = str(raw).strip().lower()
@@ -63,7 +63,7 @@ def _coerce_value(field_name: str, raw: Any) -> Any:
             return True
         if value in {"0", "false", "no", "off", ""}:
             return False
-        raise ValueError("BGM_DISABLED must be true or false")
+        raise ValueError(f"{field_name.upper()} must be true or false")
     if field_name in _INT_FIELDS:
         if isinstance(raw, bool):
             raise ValueError(f"{field_name.upper()} must be an integer")
@@ -124,6 +124,8 @@ class Settings:
     scene_gap: float = 0.25
     bgm_file: str = ""
     bgm_disabled: bool = False
+    subtitles_enabled: bool = True
+    temp_retention_days: int = 20
 
     def __post_init__(self) -> None:
         if self.tts_provider not in ("edge", "elevenlabs"):
@@ -147,6 +149,10 @@ class Settings:
             raise ValueError(f"SUB_MAX_WORDS must be >= 1, got {self.sub_max_words}")
         if self.sub_font_size < 1:
             raise ValueError(f"SUB_FONT_SIZE must be >= 1, got {self.sub_font_size}")
+        if self.temp_retention_days < 0:
+            raise ValueError(
+                f"TEMP_RETENTION_DAYS must be >= 0, got {self.temp_retention_days}"
+            )
         if self.bgm_volume < 0:
             raise ValueError(f"BGM_VOLUME must be >= 0, got {self.bgm_volume}")
         if self.scene_gap < 0:

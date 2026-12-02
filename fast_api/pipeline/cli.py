@@ -10,6 +10,7 @@ from .config import SecretFilter, Settings, redact
 from .media import ffmpeg_available, ffprobe_available, has_subtitles_filter
 from .paths import PROJECT_ROOT
 from .render import render_video
+from .retention import prune_workspaces
 from .script_gen import generate_script
 from .subtitles import transcribe
 from .tts import voiceover
@@ -33,6 +34,7 @@ def parser():
     music = result.add_mutually_exclusive_group()
     music.add_argument("--bgm", type=Path, help="Specific licensed music file")
     music.add_argument("--no-bgm", action="store_true", default=None, help="Render without background music")
+    result.add_argument("--no-subtitles", action="store_false", dest="subtitles_enabled", default=None, help="Skip transcription and render without subtitles")
     result.add_argument("--resume", type=Path, help="Reuse a previous run workspace")
     result.add_argument("--cleanup", action="store_true", help="Remove intermediates after success")
     return result
@@ -45,7 +47,7 @@ def settings_overrides(args):
             "tts_voice": args.voice, "elevenlabs_voice_id": args.elevenlabs_voice,
             "language": args.language,
             "bgm_file": str(args.bgm.resolve()) if args.bgm else None,
-            "bgm_disabled": args.no_bgm}
+            "bgm_disabled": args.no_bgm, "subtitles_enabled": args.subtitles_enabled}
 
 
 def preflight(settings, workspace=None, resume=False, output_dir=None):
@@ -60,7 +62,7 @@ def preflight(settings, workspace=None, resume=False, output_dir=None):
         problems.append("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
     if not ffmpeg_available():
         problems.append("FFmpeg must be installed and available on PATH")
-    elif not has_subtitles_filter():
+    elif settings.subtitles_enabled and not has_subtitles_filter():
         problems.append("FFmpeg must include the subtitles filter (libass)")
     if not ffprobe_available():
         problems.append("ffprobe must be installed and available on PATH")
@@ -96,6 +98,9 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
             raise ValueError("Cleanup is restricted to this project's assets/temp/ run directories")
         preflight(settings, workspace, resume, output_dir)
         for step in STEPS:
+            if step == "subtitles" and not settings.subtitles_enabled:
+                logger.info("Skipping completed step subtitles (disabled by job options)")
+                continue
             if resume and workspace.done(step, output_dir):
                 logger.info("Skipping completed step %s", step)
                 continue
@@ -131,6 +136,16 @@ def main(argv=None, project_root=None):
     workspace = None
     try:
         settings = Settings.load(root / ".env", settings_overrides(args))
+        resume_path = args.resume.resolve() if args.resume else None
+        try:
+            prune_workspaces(
+                root / "assets/temp",
+                root / "output",
+                settings.temp_retention_days,
+                skip_workspace=resume_path,
+            )
+        except Exception as error:
+            logger.warning("Temporary workspace cleanup failed: %s", redact(error))
         if args.resume:
             # Resolve now: render runs FFmpeg with cwd=workspace, so a relative path would double up.
             workspace = Workspace(args.resume.resolve())

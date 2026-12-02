@@ -64,9 +64,32 @@ def test_env_example_matches_all_settings_fields():
         if line.strip() and not line.strip().startswith("#")
     }
     database_keys = {"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "DB_PORT"}
-    assert keys - database_keys == {f.name.upper() for f in fields(Settings)}
+    auth_keys = {
+        "OIDC_ISSUER",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_REDIRECT_URI",
+        "APP_ENV",
+        "WEB_HOST",
+        "AUTH_DEV_QUICKLOGIN_ENABLED",
+        "AUTH_COOKIE_SECURE",
+        "AUTH_ALLOW_INSECURE_COOKIE",
+        "AUTH_SESSION_TTL_SECONDS",
+        "WEB_ORIGINS",
+    }
+    assert keys - database_keys - auth_keys == {f.name.upper() for f in fields(Settings)}
     assert database_keys <= keys
+    assert auth_keys <= keys
+    assert "AUTH_DEV_QUICKLOGIN_ENABLED=false" in env_example
     assert any(line.strip().startswith("# DATABASE_URL=") for line in env_example.splitlines())
+
+
+def test_temp_retention_days_defaults_can_be_disabled_and_reject_invalid_values():
+    assert Settings().temp_retention_days == 20
+    assert Settings.load(None, environ={"TEMP_RETENTION_DAYS": "0"}).temp_retention_days == 0
+    for value in ("-3", "abc"):
+        with pytest.raises(ValueError, match="TEMP_RETENTION_DAYS"):
+            Settings.load(None, environ={"TEMP_RETENTION_DAYS": value})
 
 
 def test_invalid_values_raise():

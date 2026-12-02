@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
+import json
 
+from alembic import command
 import pytest
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -9,6 +11,7 @@ from app.db import (
     Base,
     JobRecord,
     JobSourceRecord,
+    alembic_config,
     make_engine,
     resolve_database_url,
     upgrade_to_head,
@@ -111,7 +114,64 @@ def test_migration_creates_tables_and_second_upgrade_is_noop():
     upgrade_to_head(engine)
     with engine.connect() as connection:
         version_after = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-    assert version_before == version_after == "0001_create_job_tables"
+    assert version_before == version_after == "0002_add_auth_tenancy"
+    engine.dispose()
+
+
+def test_auth_migration_preserves_existing_jobs_and_sources():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    created = datetime.now(timezone.utc)
+    with engine.begin() as connection:
+        config = alembic_config(connection)
+        command.upgrade(config, "0001_create_job_tables")
+        connection.execute(
+            text("""
+                INSERT INTO jobs (
+                    id, topic, title, options, status, steps, attempts, error,
+                    failed_step, output_file, source, resumable, queue_generation,
+                    created_at, updated_at
+                ) VALUES (
+                    :id, :topic, NULL, :options, 'succeeded', :steps, :attempts,
+                    NULL, NULL, 'old.mp4', 'ui', 1, 1, :created, :updated
+                )
+            """),
+            {
+                "id": "20261202-120000_legacy",
+                "topic": "Legacy job",
+                "options": json.dumps({"duration": 15}),
+                "steps": json.dumps({"render": "done"}),
+                "attempts": json.dumps([]),
+                "created": created,
+                "updated": created,
+            },
+        )
+        connection.execute(
+            text("""
+                INSERT INTO job_sources (
+                    job_id, scene, provider, video_id, page_url, author, keyword
+                ) VALUES (
+                    :job_id, 1, 'pexels', 'clip-1', 'https://example.test/clip',
+                    'Creator', 'forest'
+                )
+            """),
+            {"job_id": "20261202-120000_legacy"},
+        )
+
+        command.upgrade(config, "head")
+        assert connection.exec_driver_sql(
+            "SELECT workspace_id FROM jobs WHERE id = '20261202-120000_legacy'"
+        ).scalar_one() is None
+        assert connection.exec_driver_sql(
+            "SELECT job_id FROM job_sources WHERE job_id = '20261202-120000_legacy'"
+        ).scalar_one() == "20261202-120000_legacy"
+
+        command.downgrade(config, "0001_create_job_tables")
+        assert connection.exec_driver_sql(
+            "SELECT topic FROM jobs WHERE id = '20261202-120000_legacy'"
+        ).scalar_one() == "Legacy job"
+        assert connection.exec_driver_sql(
+            "SELECT video_id FROM job_sources WHERE job_id = '20261202-120000_legacy'"
+        ).scalar_one() == "clip-1"
     engine.dispose()
 
 

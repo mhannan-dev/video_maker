@@ -18,12 +18,13 @@ FAKE = Path(__file__).resolve().parents[1] / "fixtures/fake_pipeline.py"
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, database_engine):
+def client(tmp_path, monkeypatch, database_engine, quick_login):
     monkeypatch.setenv("FAKE_STEP_DELAY", "0.03")
     monkeypatch.setattr(option_module.edge_tts, "list_voices", AsyncMock(side_effect=ConnectionError()))
     monkeypatch.setattr(option_module.media, "ffmpeg_available", lambda: False)
     monkeypatch.setattr(option_module.media, "ffprobe_available", lambda: False)
     with TestClient(create_app(tmp_path, [sys.executable, str(FAKE)], engine=database_engine)) as session:
+        quick_login(session)
         yield session
 
 
@@ -70,8 +71,10 @@ def test_create_read_sources_video_ranges_and_actions(client):
 
 
 def test_sources_fall_back_to_workspace_file_before_database_copy(client):
+    workspace_id = client.get("/api/auth/me").json()["workspace"]["id"]
     job = client.app.state.store.create(
-        "Sources fallback", {"duration":15, "format":"landscape", "voice":"aria", "bgm":"none"}
+        "Sources fallback", {"duration":15, "format":"landscape", "voice":"aria", "bgm":"none"},
+        workspace_id=workspace_id,
     )
     records = [{"scene_index":1, "provider":"pexels", "video_id":"file-only",
                 "page_url":"https://example.test/clip", "author":"Creator", "keyword":"forest"}]
@@ -141,7 +144,9 @@ def test_cancel_resume_failure_and_log_tail(client, monkeypatch):
 
 def test_recorded_video_cannot_escape_output(client, tmp_path):
     store = client.app.state.store
-    job = store.create("Unsafe record", {"duration":15,"format":"landscape","voice":"x","bgm":"none"})
+    workspace_id = client.get("/api/auth/me").json()["workspace"]["id"]
+    job = store.create("Unsafe record", {"duration":15,"format":"landscape","voice":"x","bgm":"none"},
+                       workspace_id=workspace_id)
     job.status, job.output_file = "succeeded", "../outside.mp4"
     store.save(job)
     assert client.get(f"/api/jobs/{job.id}/video").status_code == 404
@@ -149,9 +154,10 @@ def test_recorded_video_cannot_escape_output(client, tmp_path):
 
 def test_missing_workspace_keeps_job_listed_but_hides_video(client, tmp_path):
     store = client.app.state.store
+    workspace_id = client.get("/api/auth/me").json()["workspace"]["id"]
     job = store.create("Missing media workspace", {
         "duration":15, "format":"landscape", "voice":"aria", "bgm":"none"
-    })
+    }, workspace_id=workspace_id)
     output = tmp_path / "output" / "existing.mp4"
     output.parent.mkdir(exist_ok=True)
     output.touch()
@@ -169,20 +175,49 @@ def test_job_accepts_2k_resolution(client):
     assert job["options"]["resolution"] == "1440p"
 
 
-def test_resume_cannot_mix_demo_and_real_artifacts(tmp_path, monkeypatch, database_engine):
+def test_resume_cannot_mix_demo_and_real_artifacts(tmp_path, monkeypatch, database_engine, quick_login):
     monkeypatch.setenv("VIDEO_UI_FAKE_PIPELINE", "1")
     monkeypatch.setenv("FAKE_FAIL_STEP", "render")
     monkeypatch.setenv("FAKE_STEP_DELAY", "0.01")
     with TestClient(create_app(tmp_path, [sys.executable,str(FAKE)], engine=database_engine)) as demo:
+        quick_login(demo)
         job = demo.post("/api/jobs", json={"topic":"Demo mode guard"}).json()
         assert job["options"]["demo_mode"] is True
         wait_job(demo, job["id"], "failed")
-        real = demo.app.state.store.create("Real run", {"duration":15,"format":"landscape","voice":"aria","bgm":"none"})
+        workspace_id = demo.get("/api/auth/me").json()["workspace"]["id"]
+        real = demo.app.state.store.create(
+            "Real run", {"duration":15,"format":"landscape","voice":"aria","bgm":"none"},
+            workspace_id=workspace_id,
+        )
         real.status = "interrupted"
         demo.app.state.store.save(real)
         assert demo.post(f"/api/jobs/{real.id}/resume").status_code == 409
     monkeypatch.setenv("VIDEO_UI_FAKE_PIPELINE", "0")
     with TestClient(create_app(tmp_path, [sys.executable,str(FAKE)], engine=database_engine)) as real:
+        quick_login(real)
         response = real.post(f"/api/jobs/{job['id']}/resume")
         assert response.status_code == 409
         assert "original demo or real mode" in response.json()["detail"]
+
+
+def test_youtube_import_selection_and_required_credits(client, monkeypatch):
+    import base64
+    body = {"filename":"Library track.mp3", "audio_base64":base64.b64encode(b"ID3test music").decode(),
+            "title":"Library track", "artist":"Artist", "attribution_required":True, "attribution":"Credit Artist"}
+    response = client.post("/api/music/youtube/import", json=body)
+    assert response.status_code == 201, response.text
+    track = response.json()
+    assert track["filename"] in client.get("/api/options").json()["bgm_files"]
+    monkeypatch.setattr(client.app.state.runner, "enqueue", lambda job:None)
+    for choice in (track["filename"], "random"):
+        job = client.post("/api/jobs", json={"topic":"Ocean", "bgm":choice})
+        assert job.status_code == 201, job.text
+        assert job.json()["options"]["bgm"] == track["filename"]
+        assert job.json()["options"]["bgm_attribution"] == "Credit Artist"
+    invalid = client.post("/api/music/youtube/import", json={**body,"attribution":""})
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"][0]["loc"] == ["body","file"]
+    forbidden = client.post("/api/music/youtube/import", json=body, headers={"X-CSRF-Token":"invalid"})
+    assert forbidden.status_code == 403
+    client.cookies.clear()
+    assert client.post("/api/music/youtube/import", json=body).status_code == 401

@@ -1,8 +1,11 @@
 import {expect,test} from "@playwright/test";
 
-test.beforeEach(async({request})=>{
+test.beforeEach(async({page})=>{
   // Never let a reused local server turn an offline smoke test into billed work.
-  expect((await (await request.get("/api/options")).json()).fake_mode).toBe(true);
+  await page.goto("/");
+  await page.getByRole("button",{name:"Continue with local quick login"}).click();
+  await expect(page.getByRole("button",{name:"Create video"})).toBeVisible();
+  expect((await (await page.request.get("/api/options")).json()).fake_mode).toBe(true);
 });
 
 test("create a video, finish all steps, play and download through the range proxy",async({page})=>{

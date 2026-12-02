@@ -6,8 +6,8 @@ export type VideoFormat = "landscape" | "vertical";
 export type VideoResolution = "720p"|"1440p";
 export type TTSProvider = "edge"|"elevenlabs";
 export interface Voice {name:string; label?:string; locale:string; gender:string}
-export interface JobOptions {duration:number; format:VideoFormat; resolution?:string; voice:string; language:string; bgm:string; tts_provider?:TTSProvider; demo_mode?:boolean}
-export interface NewJob {topic:string; duration:number; format:VideoFormat; resolution:VideoResolution; voice?:string; bgm:string; tts_provider?:TTSProvider}
+export interface JobOptions {duration:number; format:VideoFormat; resolution?:string; voice:string; language:string; bgm:string; tts_provider?:TTSProvider; demo_mode?:boolean; bgm_attribution?:string; bgm_title?:string; subtitles_enabled?:boolean}
+export interface NewJob {subtitles_enabled?:boolean; topic:string; duration:number; format:VideoFormat; resolution:VideoResolution; voice?:string; bgm:string; tts_provider?:TTSProvider}
 export interface Job {
   id:string; topic:string; title:string|null; options:JobOptions; status:JobStatus;
   steps:Record<Step,StepState>; attempts:{started_at:string; ended_at:string|null; exit_code:number|null}[];
@@ -16,7 +16,7 @@ export interface Job {
   queue_position:number|null; log?:string[];
 }
 export interface StudioOptions {
-  voices:Voice[]; bgm_files:string[]; duration_presets:number[];
+  voices:Voice[]; bgm_files:string[]; bgm_metadata?:import("@/components/audio-library").AudioTrack[]; duration_presets:number[];
   resolution_presets:{value:VideoResolution; label:string}[];
   defaults:{duration:number; format:VideoFormat; resolution:VideoResolution; voice:string; bgm:string; tts_provider?:TTSProvider}; fake_mode:boolean;
   tts_providers?:{id:TTSProvider; label:string; configured:boolean; default_voice:string; voices:Voice[]}[];

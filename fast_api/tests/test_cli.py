@@ -1,4 +1,6 @@
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
+import os
 from unittest.mock import Mock
 import pytest
 from pipeline import cli
@@ -143,3 +145,70 @@ def test_new_run_stage_order_and_main_shim(monkeypatch, tmp_path, capsys):
     assert cli.main(["topic"], project_root=tmp_path) == 0
     assert order == list(cli.STEPS)
     assert "_title.mp4" in capsys.readouterr().out
+
+
+def _old_finished_workspace(root, topic="Old run"):
+    workspace = Workspace.create(
+        root / "assets/temp",
+        topic,
+        now=datetime(2020, 1, 1, 12, 0, 0),
+    )
+    write_json(workspace.script, {"title": topic, "scenes": [{"narration": "Hi"}]})
+    for folder in ("clips", "audio", "render"):
+        (workspace.path(folder) / "intermediate.bin").write_bytes(b"intermediate")
+    output_dir = root / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    video = workspace.output_path(output_dir)
+    video.touch()
+    old_mtime = (datetime.now(timezone.utc) - timedelta(days=30)).timestamp()
+    os.utime(video, (old_mtime, old_mtime))
+    return workspace
+
+
+def test_main_prunes_old_runs_before_starting_a_new_workspace(monkeypatch, tmp_path):
+    old_workspace = _old_finished_workspace(tmp_path)
+    run = Mock(return_value=0)
+    monkeypatch.setattr(cli, "run_pipeline", run)
+
+    assert cli.main(["New topic"], project_root=tmp_path) == 0
+
+    assert old_workspace.path("pruned.json").is_file()
+    assert all(not old_workspace.path(folder).exists() for folder in ("clips", "audio", "render"))
+    assert run.call_args.args[2].root.parent == (tmp_path / "assets/temp")
+
+
+def test_main_cleanup_failure_does_not_block_the_run(monkeypatch, tmp_path, caplog):
+    run = Mock(return_value=0)
+    monkeypatch.setattr(cli, "prune_workspaces", Mock(side_effect=RuntimeError("cleanup busy")))
+    monkeypatch.setattr(cli, "run_pipeline", run)
+
+    assert cli.main(["New topic"], project_root=tmp_path) == 0
+
+    assert run.called
+    assert "Temporary workspace cleanup failed: cleanup busy" in caplog.text
+
+
+def test_main_skips_the_workspace_being_resumed(monkeypatch, tmp_path):
+    workspace = _old_finished_workspace(tmp_path, "Resume this run")
+    run = Mock(return_value=0)
+    monkeypatch.setattr(cli, "run_pipeline", run)
+
+    assert cli.main(["--resume", str(workspace.root)], project_root=tmp_path) == 0
+
+    assert workspace.path("clips").is_dir()
+    assert not workspace.path("pruned.json").exists()
+    assert run.call_args.args[2].root == workspace.root
+
+
+def test_resume_of_pruned_workspace_skips_all_stages(monkeypatch, tmp_path):
+    workspace = _old_finished_workspace(tmp_path)
+    write_json(workspace.path("pruned.json"), {"bytes_freed": 10})
+    stages = {name: Mock() for name in cli.STEPS}
+    monkeypatch.setattr(cli, "preflight", lambda *args: None)
+
+    assert cli.run_pipeline(
+        None, Settings(), workspace, tmp_path, resume=True, stages=stages
+    ) == 0
+
+    for stage in stages.values():
+        stage.assert_not_called()

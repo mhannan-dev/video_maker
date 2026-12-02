@@ -14,6 +14,21 @@ test("network and proxy failures become useful connection errors",async()=>{
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response("",{status:502})));
   await expect(api("/jobs")).rejects.toBeInstanceOf(ApiUnreachable);
 });
+test("unsafe requests send the CSRF cookie and protected 401s notify the shell",async()=>{
+  document.cookie="vm_csrf=csrf-token; path=/";
+  const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({id:"job"}),{status:200}));
+  vi.stubGlobal("fetch",fetcher);
+  await api("/jobs",{method:"POST",body:"{}"});
+  expect(new Headers(fetcher.mock.calls[0][1].headers).get("X-CSRF-Token")).toBe("csrf-token");
+
+  const unauthorized=vi.fn();
+  window.addEventListener("auth:unauthorized",unauthorized);
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:"Authentication required"}),{status:401})));
+  await expect(api("/jobs")).rejects.toEqual(new ActionError("Authentication required",401));
+  expect(unauthorized).toHaveBeenCalledOnce();
+  window.removeEventListener("auth:unauthorized",unauthorized);
+  document.cookie="vm_csrf=; Max-Age=0; path=/";
+});
 test("validation fields and action reasons are preserved",async()=>{
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:[{loc:["body","bgm"],msg:"Unknown music"}]}),{status:422})));
   try{await api("/jobs");}catch(error){expect(error).toBeInstanceOf(FieldErrors);expect((error as FieldErrors).fields.bgm).toBe("Unknown music");}

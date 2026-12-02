@@ -1,5 +1,22 @@
 schema: spec-driven
 
+context: |
+  Phase 1 (current): every change targets fast_api/ (pipeline + FastAPI, the reference
+  implementation) and web/ (Next.js) only. rust_api/ and laravel_rust_api/ are frozen:
+  no proposals, designs or tasks may implement features there until the user explicitly
+  starts Phase 2 (recorded in AGENTS.md). In Phase 2, other backends port the frozen HTTP
+  contract (openspec/specs + contracts/openapi.json) via port-<backend>-<capability>
+  changes, keep the web app unchanged, invoke the Python CLI for rendering, and never
+  own the database schema (FastAPI's Alembic migrations do). See AGENTS.md.
+
+rules:
+  proposal:
+    - State which folders the change touches; in Phase 1 only fast_api/ and web/ are allowed
+  design:
+    - Any new or changed HTTP route must be described precisely enough (path, method, status codes, body shape) to become part of the frozen contract
+  tasks:
+    - Never include tasks that edit rust_api/ or laravel_rust_api/ during Phase 1
+
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.

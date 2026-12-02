@@ -1,16 +1,52 @@
+# --- Secrets (root and every sub-project) ---
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Python ---
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 .uv-cache/
 .pip-cache/
+
+# --- Local tooling and logs ---
 .tools/
+*.log
+
+# --- Web (web/.gitignore covers the rest) ---
 web/node_modules/
 web/.next/
 web/playwright-report/
 web/test-results/
+web/blob-report/
+web/playwright/.cache/
+
+# --- Other backends: safety net for build output and dependencies ---
+# (rust_api/ and laravel_rust_api/ have their own .gitignore files too)
+**/target/
+**/node_modules/
+
+# --- Run data (user media; never committed) ---
 assets/temp/*
 !assets/temp/.gitkeep
+assets/bgm/*
+!assets/bgm/.gitkeep
 output/*
 !output/.gitkeep
+
+# --- OS and editor clutter ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+*~

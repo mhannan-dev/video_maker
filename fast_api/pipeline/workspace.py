@@ -164,6 +164,13 @@ class Workspace:
 
     def done(self, step: str, output_dir: Path | str | None = None) -> bool:
         """Return True when all declared outputs for step exist and are valid."""
+        if step not in {"script", "broll", "voiceover", "subtitles", "render"}:
+            raise ValueError(f"Unknown pipeline step: {step}")
+        if self.path("pruned.json").is_file():
+            if output_dir is None:
+                return step != "render"
+            return self.output_path(output_dir).is_file()
+
         if step == "script":
             return self._read_valid_script() is not None
 

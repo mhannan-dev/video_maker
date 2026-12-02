@@ -86,6 +86,32 @@ $bindPort = if ($env:WEB_PORT) { [int]$env:WEB_PORT } else { 8000 }
 $frontendPort = if ($env:WEB_UI_PORT) { [int]$env:WEB_UI_PORT } else { 3000 }
 if ($bindHost -notmatch '^[a-zA-Z0-9.:_-]+$' -or $bindPort -lt 1 -or $bindPort -gt 65535) { throw 'Invalid WEB_HOST or WEB_PORT.' }
 if ($frontendPort -lt 1 -or $frontendPort -gt 65535) { throw 'Invalid WEB_UI_PORT.' }
+if ($production) {
+    $env:APP_ENV = 'production'
+    $env:AUTH_DEV_QUICKLOGIN_ENABLED = 'false'
+    $env:NEXT_PUBLIC_DEV_QUICKLOGIN_ENABLED = 'false'
+} elseif (-not $env:APP_ENV) {
+    $env:APP_ENV = 'development'
+}
+$env:WEB_HOST = $bindHost
+if (-not $production) {
+    if (Test-Path Env:AUTH_DEV_QUICKLOGIN_ENABLED) {
+        $quickLoginSetting = $env:AUTH_DEV_QUICKLOGIN_ENABLED
+    } else {
+        $quickLoginSetting = 'false'
+        $envFile = Join-Path $PSScriptRoot '.env'
+        if (Test-Path -LiteralPath $envFile) {
+            $setting = Get-Content -LiteralPath $envFile |
+                Where-Object { $_ -match '^\s*AUTH_DEV_QUICKLOGIN_ENABLED\s*=' } |
+                Select-Object -Last 1
+            if ($setting -match '^\s*AUTH_DEV_QUICKLOGIN_ENABLED\s*=\s*(.*?)\s*$') {
+                $quickLoginSetting = $Matches[1].Trim().Trim('"').Trim("'")
+            }
+        }
+    }
+    $quickLoginSetting = $quickLoginSetting.Trim().Trim('"').Trim("'")
+    $env:NEXT_PUBLIC_DEV_QUICKLOGIN_ENABLED = if ($quickLoginSetting -match '^(?i:true|1|yes|on)$') { 'true' } else { 'false' }
+}
 # Fail early, naming the process, if something already holds a port we need.
 $busy = foreach ($port in @($bindPort, $frontendPort)) {
     Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object {

@@ -82,3 +82,14 @@ test("setup shows readiness and fix hints",()=>{
   expect(screen.getByText("Missing")).toBeInTheDocument();expect(screen.getByText("Ready")).toBeInTheDocument();
   expect(screen.getByText("Set DEEPSEEK_API_KEY in .env")).toBeInTheDocument();
 });
+
+test("subtitle generation can be disabled for a new video",async()=>{
+ const request=vi.spyOn(client,"api").mockResolvedValue(base);
+ render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+ expect(screen.getByLabelText("Subtitles")).toHaveValue("enabled");
+ fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"disabled"}});
+ fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean"}});
+ fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+ await waitFor(()=>expect(request).toHaveBeenCalled());
+ expect(JSON.parse(request.mock.calls[0][1]!.body as string).subtitles_enabled).toBe(false);
+});

@@ -10,6 +10,7 @@ class CreateJob(BaseModel):
     format: Literal["landscape", "vertical"] = "landscape"
     resolution: Literal["720p", "1440p"] = "720p"
     voice: str | None = Field(default=None, min_length=1, max_length=100)
+    subtitles_enabled: bool = True
     bgm: str = Field(default="random", min_length=1, max_length=255)
     tts_provider: Literal["edge", "elevenlabs"] | None = None
 
