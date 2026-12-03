@@ -12,7 +12,7 @@ from .workspace import Workspace, read_json, write_json
 
 logger = logging.getLogger(__name__)
 _RUN_NAME = re.compile(r"\d{8}-\d{6}_[a-z0-9-]+(?:_\d+)?")
-_INTERMEDIATE_DIRS = ("clips", "audio", "render")
+_INTERMEDIATE_DIRS = ("clips", "audio", "render", "search")
 
 
 @dataclass
@@ -59,6 +59,7 @@ def prune_workspaces(
     days: int,
     now: datetime | None = None,
     skip_workspace: Path | str | None = None,
+    managed_candidates: set[str] | None = None,
 ) -> PruneResult:
     """Prune old completed workspaces while preserving records and final videos."""
     if isinstance(days, bool) or not isinstance(days, int) or days < 0:
@@ -94,6 +95,10 @@ def prune_workspaces(
                 continue
 
             workspace = Workspace(workspace_root)
+            if workspace.path("managed.json").exists() and (
+                managed_candidates is None or entry.name not in managed_candidates
+            ):
+                continue
             video = workspace.output_path(output)
             video_resolved = video.resolve()
             if video_resolved.parent != output or video.is_symlink() or not video.is_file():

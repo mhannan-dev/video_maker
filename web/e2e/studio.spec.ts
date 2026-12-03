@@ -74,4 +74,49 @@ test("voiceover can be disabled for a silent video",async({page})=>{
   expect(job.options.bgm).toBe("none");
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
   await expect(page.locator(".progress-panel .panel-heading p")).toContainText("Silent");
+  await expect(page.locator(".step-list").getByText("skipped",{exact:true})).toHaveCount(2);
+});
+
+test("music stays independent when voiceover is toggled",async({page})=>{
+  const csrf=(await page.context().cookies()).find(cookie=>cookie.name==="vm_csrf")!.value;
+  const imported=await page.request.post("/api/music/youtube/import",{
+    headers:{Origin:new URL(page.url()).origin,"X-CSRF-Token":csrf},
+    data:{filename:"offline-fixture.mp3",audio_base64:Buffer.from("ID3offline fixture").toString("base64"),title:"Offline soundtrack"},
+  });
+  expect(imported.status()).toBe(201);
+  const track=await imported.json();
+  await page.goto("/");
+  const music=page.getByLabel(/Background music/);
+  await music.selectOption(track.filename);
+  await page.getByLabel("Subtitles").selectOption("enabled");
+  const voiceover=page.getByRole("switch",{name:/Voiceover/});
+  await voiceover.uncheck();
+  await expect(music).toBeEnabled();
+  await expect(music).toHaveValue(track.filename);
+  await expect(page.getByLabel("Subtitles")).toBeDisabled();
+  await voiceover.check();
+  await expect(page.getByLabel("Subtitles")).toBeEnabled();
+  await expect(page.getByLabel("Subtitles")).toHaveValue("disabled");
+  await voiceover.uncheck();
+  await page.getByLabel(/What's your video about/).fill("Ocean waves with music");
+  const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  const job=await (await response).json();
+  expect(job.options.voiceover_enabled).toBe(false);
+  expect(job.options.subtitles_enabled).toBe(false);
+  expect(job.options.bgm).toBe(track.filename);
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+  await expect(page.locator(".step-list").getByText("skipped",{exact:true})).toHaveCount(2);
+});
+
+test("intelligent search choice and score explanation survive creation",async({page})=>{
+  await page.getByLabel("Stock video search").selectOption("intelligent");
+  await page.getByLabel(/What's your video about/).fill("Ocean waves from an intelligent stock search");
+  const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  expect((await (await response).json()).options.stock_search_mode).toBe("intelligent");
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Why this clip/)).toBeVisible();
+  await page.getByText(/Why this clip/).click();
+  await expect(page.getByText("Offline demo ranking; no live search")).toBeVisible();
 });

@@ -41,7 +41,7 @@ def test_retention_thread_runs_on_startup_repeats_and_stops(
     calls = []
     first_run, second_run = threading.Event(), threading.Event()
 
-    def prune(*args):
+    def prune(*args, **kwargs):
         calls.append(args)
         (first_run if len(calls) == 1 else second_run).set()
 
@@ -70,7 +70,7 @@ def test_retention_thread_logs_cleanup_errors_without_failing_startup(
 
     attempted = threading.Event()
 
-    def fail_cleanup(*args):
+    def fail_cleanup(*args, **kwargs):
         attempted.set()
         raise OSError("simulated cleanup failure")
 

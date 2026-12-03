@@ -39,6 +39,9 @@ def test_invalid_voiceover_enabled_raises():
 def test_defaults_and_resolution(tmp_path):
     settings = Settings.load(tmp_path / "missing.env", {}, {})
     assert settings == Settings()
+    assert settings.language == "bn"
+    assert settings.tts_voice == "bn-BD-NabanitaNeural"
+    assert settings.subtitle_font == "Noto Sans Bengali"
     assert settings.voiceover_enabled is True
     assert settings.resolution == (1920, 1080)
     assert Settings(video_format="vertical").resolution == (1080, 1920)
@@ -46,6 +49,25 @@ def test_defaults_and_resolution(tmp_path):
     assert Settings(output_resolution="1440p").resolution == (2560, 1440)
     assert Settings(video_format="vertical", output_resolution="720p").resolution == (720, 1280)
     assert Settings(video_format="vertical", output_resolution="1440p").resolution == (1440, 2560)
+
+
+def test_language_and_voice_defaults_follow_language_and_locale(tmp_path):
+    assert Settings(language="English").tts_voice == "en-US-AriaNeural"
+    assert Settings(language="en", tts_voice="en-GB-RyanNeural").tts_voice == "en-GB-RyanNeural"
+    assert Settings(language="bn", tts_voice="en-US-AriaNeural").tts_voice == "bn-BD-NabanitaNeural"
+    assert Settings(language="bn", sub_font="Custom Font").subtitle_font == "Custom Font"
+    assert Settings(language="bn", sub_font_bn="Bangla Font").subtitle_font == "Bangla Font"
+
+
+def test_language_configuration_resolves_aliases_and_rejects_unknown():
+    assert Settings.load(None, {}, {"LANGUAGE": " Bengali "}).language == "bn"
+    with pytest.raises(ValueError, match="bn and en"):
+        Settings.load(None, {}, {"LANGUAGE": "Spanish"})
+
+
+@pytest.mark.parametrize("value,expected", [("true", True), ("false", False), ("0", False)])
+def test_verify_tts_language_environment(value, expected):
+    assert Settings.load(None, environ={"VERIFY_TTS_LANGUAGE": value}).verify_tts_language is expected
 
 
 def test_precedence_defaults_dotenv_environ_cli(tmp_path):
@@ -65,7 +87,7 @@ def test_precedence_defaults_dotenv_environ_cli(tmp_path):
     environ = {
         "PEXELS_API_KEY": "pexels-environ",
         "TARGET_DURATION": "120",
-        "LANGUAGE": "Spanish",
+        "LANGUAGE": "Bengali",
     }
     overrides = {"target_duration": 45, "video_format": None}
     settings = Settings.load(env_file, overrides, environ)
@@ -74,7 +96,7 @@ def test_precedence_defaults_dotenv_environ_cli(tmp_path):
     assert settings.target_duration == 45
     assert settings.bgm_volume == pytest.approx(0.25)
     assert settings.video_format == "vertical"
-    assert settings.language == "Spanish"
+    assert settings.language == "bn"
 
 
 def test_env_example_matches_all_settings_fields():

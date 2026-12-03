@@ -7,7 +7,9 @@ from pipeline.workspace import Workspace, read_json
 
 
 def mock_engine(monkeypatch, failures=0):
-    monkeypatch.setattr(tts.edge_tts, "list_voices", AsyncMock(return_value=[{"ShortName":"en-GB-RyanNeural"}]))
+    monkeypatch.setattr(tts.edge_tts, "list_voices", AsyncMock(return_value=[
+        {"ShortName":"en-GB-RyanNeural", "Locale":"en-GB"}
+    ]))
     calls = []
     async def save(path):
         calls.append(path)
@@ -42,6 +44,10 @@ def test_unknown_voice_and_exhausted_retries(monkeypatch, tmp_path):
 
 def test_scene_assembly_gap_durations_and_concat(monkeypatch, tmp_path):
     ws = Workspace.create(tmp_path, "x")
+    monkeypatch.setattr(tts, "list_edge_voices", lambda: [
+        {"ShortName":"bn-BD-NabanitaNeural", "Locale":"bn-BD"}
+    ])
+    monkeypatch.setattr(tts, "verify_spoken_language", lambda *args: None)
     def synth(text, path, *args):
         path.write_bytes(text.encode())
     monkeypatch.setattr(tts, "synthesize", Mock(side_effect=synth))
@@ -51,7 +57,11 @@ def test_scene_assembly_gap_durations_and_concat(monkeypatch, tmp_path):
         Path(args[-1]).write_bytes(b"wav")
     monkeypatch.setattr(tts, "run_ffmpeg", run)
     monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.25, 2.25, 3.5]))
-    durations = tts.voiceover({"scenes":[{"narration":"one"},{"narration":"two"}]}, Settings(), ws)
+    durations = tts.voiceover(
+        {"scenes":[{"narration":"one"},{"narration":"two"}]},
+        Settings(verify_tts_language=False),
+        ws,
+    )
     assert durations == read_json(ws.durations) == [1.25, 2.25]
     assert ws.timing_mode_path.read_text(encoding="utf-8").strip() == "measured"
     assert "apad=pad_dur=0.25" in commands[0]
@@ -93,6 +103,7 @@ def test_elevenlabs_synthesis_retry_and_dispatch(monkeypatch, tmp_path):
     ws = Workspace.create(tmp_path, "el")
     monkeypatch.setattr(tts, "run_ffmpeg", lambda args, **kwargs: Path(args[-1]).write_bytes(b"wav"))
     monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.5, 1.5]))
+    monkeypatch.setattr(tts, "verify_spoken_language", lambda *args: None)
 
     settings = Settings(
         tts_provider="elevenlabs",
@@ -106,6 +117,78 @@ def test_elevenlabs_synthesis_retry_and_dispatch(monkeypatch, tmp_path):
     assert post.call_count == 2
     assert post.call_args.args[0].endswith("/voice-123")
     assert post.call_args.kwargs["headers"]["xi-api-key"] == "el-key"
+    assert post.call_args.kwargs["json"] == {"text":"hello", "model_id":"eleven_multilingual_v2"}
+
+
+def test_edge_voice_locale_is_checked_before_synthesis(monkeypatch, tmp_path):
+    communicator, _ = mock_engine(monkeypatch)
+    with pytest.raises(ValueError, match="not bn"):
+        tts.synthesize("হ্যালো", tmp_path / "voice.mp3", "en-GB-RyanNeural", language="bn")
+    communicator.assert_not_called()
+
+
+def test_edge_voice_list_is_fetched_once_and_bangla_tts_text_is_normalized(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path, "Bangla")
+    script = {"scenes":[{"narration":"বাংলাদেশে ১,২৫,০০০ মানুষ।"},
+                        {"narration":"আরও ২০% মানুষ।"}]}
+    from pipeline.workspace import write_json
+    write_json(ws.script, script)
+    listed_voices = Mock(return_value=[{"ShortName":"bn-BD-NabanitaNeural", "Locale":"bn-BD"}])
+    monkeypatch.setattr(tts, "list_edge_voices", listed_voices)
+    synthesize = Mock()
+    monkeypatch.setattr(tts, "synthesize", synthesize)
+    monkeypatch.setattr(tts, "run_ffmpeg", lambda args, **kwargs: Path(args[-1]).write_bytes(b"wav"))
+    monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.0, 1.0, 2.0]))
+    monkeypatch.setattr(tts, "verify_spoken_language", lambda *args: None)
+
+    tts.voiceover(script, Settings(language="bn", verify_tts_language=False), ws)
+
+    listed_voices.assert_called_once_with()
+    assert [call.args[0] for call in synthesize.call_args_list] == [
+        "বাংলাদেশে এক লাখ পঁচিশ হাজার মানুষ।",
+        "আরও বিশ শতাংশ মানুষ।",
+    ]
+    assert read_json(ws.script) == script
+
+
+def test_language_code_is_sent_only_to_supported_elevenlabs_models(monkeypatch, tmp_path):
+    from unittest.mock import MagicMock
+
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status_code = 200
+    response.raise_for_status.return_value = None
+    response.iter_content.return_value = iter([b"audio"])
+    post = Mock(return_value=response)
+    monkeypatch.setattr(tts.requests, "post", post)
+
+    tts.synthesize_elevenlabs("hello", tmp_path / "v4.mp3", "key", model_id="eleven_v4", language="bn")
+
+    assert post.call_args.kwargs["json"]["language_code"] == "bn"
+
+
+def test_spoken_language_check_fails_only_on_confident_mismatch(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import sys
+
+    mel = Mock()
+    mel.to.return_value = mel
+    model = Mock(device="cpu")
+    model.detect_language.return_value = ({}, {"en":0.92, "bn":0.08})
+    whisper = SimpleNamespace(
+        load_model=Mock(return_value=model),
+        load_audio=Mock(return_value=[0.0] * (40 * 16_000)),
+        pad_or_trim=Mock(side_effect=lambda audio: audio),
+        log_mel_spectrogram=Mock(return_value=mel),
+    )
+    monkeypatch.setitem(sys.modules, "whisper", whisper)
+    ws = Workspace.create(tmp_path, "wrong-language")
+    ws.voiceover.write_bytes(b"audio")
+
+    with pytest.raises(ValueError, match="expected bn, detected en"):
+        tts.verify_spoken_language(Settings(language="bn"), ws)
+    assert read_json(ws.voice_check)["status"] == "failed"
+    assert len(whisper.load_audio.call_args.args[0]) == 30 * 16_000
 
 
 def test_elevenlabs_missing_key_and_auth_error(monkeypatch, tmp_path):

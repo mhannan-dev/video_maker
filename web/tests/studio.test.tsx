@@ -9,6 +9,33 @@ const options:StudioOptions={voices:[{name:"aria",locale:"en-US",gender:"Female"
   tts_providers:[{id:"edge",label:"Microsoft Edge TTS",configured:true,default_voice:"aria",voices:[{name:"aria",locale:"en-US",gender:"Female"}]},{id:"elevenlabs",label:"ElevenLabs",configured:true,default_voice:"george-id",voices:[{name:"george-id",label:"George",locale:"Multilingual",gender:"Male"}]}]};
 const base:Job={id:"20261201-153000_test",topic:"Test video",title:null,options:{duration:15,format:"vertical",voice:"aria",language:"English",bgm:"none"},status:"running",steps:{script:"done",broll:"done",voiceover:"running",subtitles:"pending",render:"pending"},attempts:[],error:null,failed_step:null,output_file:null,created_at:"2026-12-01T10:00:00Z",updated_at:"2026-12-01T10:00:00Z",source:"ui",resumable:true,queue_position:null,log:[]};
 afterEach(()=>vi.restoreAllMocks());
+test("intelligent search is saved in the payload when ready",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={{...options,stock_search:{available:true,embedding_ready:true,weights:{semantic:.45,quality:.2,keyword:.15,aspect:.1,continuity:.1}}}} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText("Stock video search"),{target:{value:"intelligent"}});
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean waves"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).stock_search_mode).toBe("intelligent");
+});
+
+test("missing intelligent search setup blocks submission while standard remains usable",()=>{
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByLabelText("Stock video search")).toHaveValue("standard");
+  fireEvent.change(screen.getByLabelText("Stock video search"),{target:{value:"intelligent"}});
+  expect(screen.getByRole("button",{name:"Create video"})).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Intelligent search needs setup");
+  fireEvent.change(screen.getByLabelText("Stock video search"),{target:{value:"standard"}});
+  expect(screen.getByRole("button",{name:"Create video"})).toBeEnabled();
+});
+
+test("ranked footage exposes the score and honest metadata basis",()=>{
+  const components={semantic:.8,quality:.8,keyword:.8,aspect:.8,continuity:.8};
+  render(<JobView job={{...base,options:{...base.options,stock_search_mode:"intelligent"}}} sources={[{scene_index:1,provider:"pexels",video_id:"1",page_url:"",author:"Author",keyword:"ocean",ranking:{total:.8,components,weights:{semantic:.45,quality:.2,keyword:.15,aspect:.1,continuity:.1},reason:"Best weighted match",basis:"Metadata only; no frame analysis"}}]} onAction={vi.fn()}/>);
+  expect(screen.getByText("Why this clip · 80.0%")).toBeInTheDocument();
+  expect(screen.getByText(/Semantic relevance · 45% weight/)).toBeInTheDocument();
+  expect(screen.getByText("Metadata only; no frame analysis")).toBeInTheDocument();
+});
 test("empty topic is blocked and duration defaults to fifteen",async()=>{
   const request=vi.spyOn(client,"api"),created=vi.fn();
   render(<NewVideoForm options={options} status={[]} onCreated={created}/>);
@@ -238,4 +265,17 @@ test("turning the provider switch off hides the provider and restores the defaul
   await waitFor(()=>expect(request).toHaveBeenCalled());
   const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
   expect(payload.tts_provider).toBe("edge");expect(payload.voice).toBe("aria");
+});
+test("an example topic fills the topic box and matching duration",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:/আম/}));
+  expect((screen.getByLabelText(/What's your video about/) as HTMLTextAreaElement).value).toMatch(/^আম নিয়ে ভিডিও।.*মৌসুমের আম খান।$/);
+  expect(screen.getByRole("radio",{name:/60\s*sec/})).toBeChecked();
+  fireEvent.click(screen.getByRole("button",{name:/পিঁপড়ার শক্তি/}));
+  expect(screen.getByRole("radio",{name:/15\s*sec/})).toBeChecked();
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
+  expect(payload.topic).toMatch(/^পিঁপড়া/);expect(payload.duration).toBe(15);
 });

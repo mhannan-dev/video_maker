@@ -15,6 +15,7 @@ The product's primary target is Bangla and English videos, but language is effec
 ## What Changes
 
 - A single **language registry** (`pipeline/languages.py`) with two supported codes, `bn` and `en`. Each entry holds the display name, the prompt wording, the Whisper code, accepted voice locales, default voices, a default subtitle font and a words-per-minute rate. Everything else reads language facts from here.
+- **Bangla by default**: the built-in default language is `bn`, standard Bangladeshi Bangla (শুদ্ধ বাংলা). English is chosen per job on the form, or set as the install default with `LANGUAGE=en`.
 - **Per-job language**: `CreateJob` gains `language: "bn" | "en"` (default from config). The runner passes `--language <code>`; the CLI accepts codes and the legacy names ("English", "Bangla", "Bengali") for compatibility.
 - **Language-aware voice catalog**: `GET /api/options` returns voices for both providers in one shape: `{provider, voice_id, label, locale, languages[], gender, models[]}`.
   - Edge: language from the voice `Locale` (`bn-BD` → `bn`).
@@ -52,7 +53,7 @@ Out of scope (separate changes):
 - Backend: new `fast_api/pipeline/languages.py` and `fast_api/pipeline/text_normalize.py`; changes to `config.py`, `cli.py`, `script_gen.py`, `tts.py`, `subtitles.py`, `render.py`, `workspace.py`, and `app/schemas.py`, `app/main.py`, `app/options.py`, `app/runner.py`.
 - Frontend: `web/components/studio.tsx`, `web/lib/types.ts`, `web/lib/api.ts` and their tests.
 - Assets: Bangla font files (OFL) and their licence text in `assets/fonts/`.
-- Config: `LANGUAGE` accepts `bn`/`en` (old names still work); new `VERIFY_TTS_LANGUAGE`; `SUB_FONT` becomes an override rather than the only default.
+- Config: `LANGUAGE` accepts `bn`/`en` (old names still work) and defaults to `bn`; `.env.example` ships `LANGUAGE=bn`. An existing `.env` that says `LANGUAGE=English` keeps English until the operator changes it; new `VERIFY_TTS_LANGUAGE`; `SUB_FONT` becomes an override rather than the only default.
 - External calls: one cached `GET /v1/models` per day when ElevenLabs is configured; no extra Edge calls.
 - Existing jobs: jobs without `options.language` are treated as the configured default, so history and resume keep working.
 - Depends on `build-faceless-video-pipeline` and `add-web-ui`. Works alongside `add-postgres-job-store` (language lives in the job options JSON; no migration needed) and `add-saas-auth-tenancy`.

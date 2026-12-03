@@ -4,6 +4,7 @@ import math
 import re
 
 from .media import probe_duration
+from .languages import resolve
 from .workspace import atomic_write
 
 
@@ -80,8 +81,10 @@ def transcribe(settings, workspace):
     import whisper  # Large dependency; loaded only when this stage runs.
 
     model = whisper.load_model(settings.whisper_model)
-    language = "bn" if settings.language.lower() == "bangla" else settings.language.lower()
-    result = model.transcribe(str(workspace.voiceover), language=language, word_timestamps=True)
+    language = resolve(settings.language)
+    result = model.transcribe(
+        str(workspace.voiceover), language=language.whisper, word_timestamps=True
+    )
     words = [word for segment in result["segments"] for word in segment.get("words", [])]
     cues = chunk_words(words, max_words=settings.sub_max_words,
                        audio_duration=probe_duration(workspace.voiceover))

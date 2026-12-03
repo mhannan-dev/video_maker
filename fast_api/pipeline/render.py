@@ -7,6 +7,7 @@ import shutil
 
 from .media import ffmpeg_available, probe_duration, run_ffmpeg
 from .workspace import atomic_output, atomic_write, read_json
+from .fingerprints import narration_options, caption_options
 
 logger = logging.getLogger(__name__)
 # Starting values; task 7.5 requires a listening/viewing review before these are tuned.
@@ -59,11 +60,12 @@ def select_bgm(directory, specified=None, disabled=False):
 
 def subtitle_filter(settings):
     # ASS uses commas as style separators and FFmpeg uses quotes/colons as syntax.
-    if not re.fullmatch(r"[\w .-]+", settings.sub_font, flags=re.UNICODE):
+    font = settings.subtitle_font
+    if not re.fullmatch(r"[\w .-]+", font, flags=re.UNICODE):
         raise ValueError("SUB_FONT contains unsupported filter characters; use the font's family name")
     if not re.fullmatch(r"&H[0-9a-fA-F]{6,8}&?", settings.sub_color):
         raise ValueError("SUB_COLOR must be an ASS colour such as &H00FFFFFF")
-    style = (f"FontName={settings.sub_font},FontSize={settings.sub_font_size},"
+    style = (f"FontName={font},FontSize={settings.sub_font_size},"
              f"PrimaryColour={settings.sub_color},Outline={SUB_OUTLINE},Alignment=2,MarginV={SUB_MARGIN_V}")
     return f"subtitles=render/subs.srt:force_style='{style}':fontsdir=render/fonts"
 
@@ -105,8 +107,12 @@ def mix_command(video, voiceover, bgm, destination, duration, settings):
 
 
 def render_fingerprint(settings):
+    from .stock_search import search_options
     return {
+        "stock_search":search_options(settings),
         "voiceover_enabled": settings.voiceover_enabled,
+        "narration": narration_options(settings) if settings.voiceover_enabled else None,
+        "captions": caption_options(settings) if settings.subtitles_enabled else None,
         "subtitles_enabled": settings.subtitles_enabled,
         "target_duration": None if settings.voiceover_enabled else settings.target_duration,
         "video_format": settings.video_format,
@@ -116,7 +122,7 @@ def render_fingerprint(settings):
         "bgm_file": settings.bgm_file or None,
         "bgm_volume": settings.bgm_volume,
         "subtitle_style": {
-            "font": settings.sub_font,
+            "font": settings.subtitle_font,
             "font_size": settings.sub_font_size,
             "color": settings.sub_color,
         } if settings.subtitles_enabled else None,

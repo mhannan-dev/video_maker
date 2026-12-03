@@ -64,9 +64,14 @@ class OptionService:
                     "locale":"-".join(settings.tts_voice.split("-")[:2]), "gender":"Unknown"}]
             self.expires_at = time.monotonic() + 86400
         files = bgm_files(self.root)
+        from pipeline.stock_embeddings import embedding_ready
+        from pipeline.stock_search import WEIGHTS
+        local_ready = embedding_ready(self.root)
         eleven_voices = await self.elevenlabs_voices(settings)
         music = Path(settings.bgm_file).name if settings.bgm_file and Path(settings.bgm_file).name in files else "random"
         return {"voices":self.cached_voices, "bgm_files":files, "bgm_metadata":[info for name in files if (info := track_info(self.root, name))], "duration_presets":[10,15,20,30,60],
+            "stock_search":{"available":local_ready and bool(settings.deepseek_api_key),
+                            "embedding_ready":local_ready,"weights":WEIGHTS},
             "resolution_presets":[{"value":"720p","label":"HD · 720p"},
                                   {"value":"1080p","label":"Full HD · 1080p"},
                                   {"value":"1440p","label":"2K · 1440p"}],
@@ -75,6 +80,7 @@ class OptionService:
                                   {"value":30,"label":"30 fps · Standard"},
                                   {"value":60,"label":"60 fps · Smooth motion"}],
             "defaults":{"duration":settings.target_duration, "format":settings.video_format,
+                        "stock_search_mode":settings.stock_search_mode,
                         "voice":settings.elevenlabs_voice_id if settings.tts_provider=="elevenlabs" else settings.tts_voice,
                         "tts_provider":settings.tts_provider, "bgm":"none" if settings.bgm_disabled else music,
                         "resolution":"720p", "frame_rate":settings.frame_rate,
@@ -88,8 +94,12 @@ class OptionService:
 
     def status(self):
         settings = self.settings()
+        from pipeline.stock_embeddings import embedding_ready
         ffmpeg = media.ffmpeg_available()
         return [
+            {"name":"Intelligent stock search", "ok":embedding_ready(self.root) and bool(settings.deepseek_api_key),
+             "hint":"Optional: install fast_api/requirements-search.txt, then run python -m pipeline.stock_embeddings --prepare from fast_api/; needs DEEPSEEK_API_KEY",
+             "required":False},
             {"name":"DeepSeek", "ok":bool(settings.deepseek_api_key), "hint":"Set DEEPSEEK_API_KEY in .env", "required":True},
             {"name":"Stock footage", "ok":bool(settings.pexels_api_key or settings.pixabay_api_key),
              "hint":"Set PEXELS_API_KEY or PIXABAY_API_KEY in .env", "required":True},

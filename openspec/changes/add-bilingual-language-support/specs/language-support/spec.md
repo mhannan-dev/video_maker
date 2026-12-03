@@ -21,6 +21,21 @@ The system SHALL support exactly the languages `bn` (Bangla) and `en` (English),
 - **WHEN** the CLI is run with `--language fr`
 - **THEN** configuration fails with a message naming `bn` and `en` as the accepted values
 
+### Requirement: Bangla is the default language
+When no language is configured or requested, the system SHALL use `bn`, with narration in standard Bangladeshi Bangla. A configured `LANGUAGE` SHALL override this default, and a job's own language SHALL override both. A configured `TTS_VOICE` SHALL be used as the default voice only for jobs in the language of its locale; jobs in the other language SHALL use that language's registry default voice.
+
+#### Scenario: Fresh install
+- **WHEN** a job is created with no `language` and `.env` has no `LANGUAGE`
+- **THEN** the job language is `bn` and the narration is standard Bangladeshi Bangla
+
+#### Scenario: English on request
+- **WHEN** a job is created with `language: "en"` on a Bangla-default install
+- **THEN** the job runs in English with the English default voice
+
+#### Scenario: English voice configured on a Bangla job
+- **WHEN** `.env` has `TTS_VOICE=en-US-AriaNeural` and a `bn` job is created without a voice
+- **THEN** the job uses `bn-BD-NabanitaNeural` and is not rejected
+
 ### Requirement: Voice language resolution
 The system SHALL determine the languages each voice can speak: for Edge TTS from the voice locale's language part (`bn-BD` → `bn`); for ElevenLabs from the voice's verified languages when the provider reports them, and otherwise SHALL mark the voice as `multilingual`.
 

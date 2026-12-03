@@ -1,25 +1,53 @@
 """Scene-level speech generation (Edge TTS or ElevenLabs) and WAV assembly."""
 import asyncio
+import logging
 import edge_tts
 import requests
 
+from .languages import resolve
 from .media import probe_duration, run_ffmpeg
+from .text_normalize import for_tts
 from .workspace import atomic_output, atomic_write, write_json
 
 SYNTHESIS_RETRIES = 3
 ELEVENLABS_TIMEOUT = (10, 60)
+LANGUAGE_CODE_MODELS = frozenset({
+    "eleven_v3",
+    "eleven_v3_conversational",
+    "eleven_v4",
+    "eleven_v4_turbo",
+    "eleven_flash_v2",
+    "eleven_flash_v2_5",
+})
+# The Create speech reference documents language_code and explicitly excludes
+# eleven_multilingual_v2: https://elevenlabs.io/docs/api-reference/text-to-speech/convert
+logger = logging.getLogger(__name__)
 
 
-async def _synthesize(text, path, voice, rate, pitch):
+async def _list_edge_voices():
     for attempt in range(SYNTHESIS_RETRIES + 1):
         try:
-            voices = await edge_tts.list_voices()
-            break
+            return await edge_tts.list_voices()
         except Exception:
             if attempt == SYNTHESIS_RETRIES:
                 raise
-    if voice not in {v["ShortName"] for v in voices}:
+
+
+def list_edge_voices():
+    return asyncio.run(_list_edge_voices())
+
+
+async def _synthesize(text, path, voice, rate, pitch, language, voices=None):
+    voices = await _list_edge_voices() if voices is None else voices
+    available = {item["ShortName"]: item for item in voices}
+    if voice not in available:
         raise ValueError(f"Unknown TTS voice: {voice}")
+    expected = resolve(language)
+    locale = available[voice].get("Locale", "")
+    if not expected.accepts_locale(locale):
+        raise ValueError(
+            f"TTS voice {voice} speaks {locale or 'an unknown language'}, not {expected.code}"
+        )
     for attempt in range(SYNTHESIS_RETRIES + 1):
         try:
             with atomic_output(path) as temporary:
@@ -31,8 +59,16 @@ async def _synthesize(text, path, voice, rate, pitch):
                 raise
 
 
-def synthesize(text, out_path, voice="en-US-AriaNeural", rate="+0%", pitch="+0Hz"):
-    asyncio.run(_synthesize(text, out_path, voice, rate, pitch))
+def synthesize(
+    text,
+    out_path,
+    voice="en-US-AriaNeural",
+    rate="+0%",
+    pitch="+0Hz",
+    language="en",
+    voices=None,
+):
+    asyncio.run(_synthesize(text, out_path, voice, rate, pitch, language, voices))
 
 
 def synthesize_elevenlabs(
@@ -41,6 +77,7 @@ def synthesize_elevenlabs(
     api_key,
     voice_id="JBFqnCBsd6RMkjVDRZzb",
     model_id="eleven_multilingual_v2",
+    language="en",
 ):
     if not api_key:
         raise ValueError("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
@@ -53,6 +90,8 @@ def synthesize_elevenlabs(
         "Content-Type": "application/json",
     }
     payload = {"text": text, "model_id": model_id}
+    if model_id in LANGUAGE_CODE_MODELS:
+        payload["language_code"] = resolve(language).code
     for attempt in range(SYNTHESIS_RETRIES + 1):
         try:
             with requests.post(
@@ -93,24 +132,35 @@ def voiceover(script, settings, workspace):
     if settings.tts_provider == "elevenlabs" and not settings.elevenlabs_api_key:
         raise ValueError("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
     workspace.durations.unlink(missing_ok=True)
+    workspace.voice_check.unlink(missing_ok=True)
     workspace.set_timing_mode("measured")
+    edge_voices = list_edge_voices() if settings.tts_provider == "edge" else None
+    model_id = (
+        settings.elevenlabs_model_id_bn or settings.elevenlabs_model_id
+        if settings.language == "bn"
+        else settings.elevenlabs_model_id
+    )
     durations, waves = [], []
     for index, scene in enumerate(script["scenes"], 1):
+        narration = for_tts(scene["narration"], settings.language)
         if settings.tts_provider == "elevenlabs":
             synthesize_elevenlabs(
-                scene["narration"],
+                narration,
                 workspace.audio(index),
                 settings.elevenlabs_api_key,
                 settings.elevenlabs_voice_id,
-                settings.elevenlabs_model_id,
+                model_id,
+                settings.language,
             )
         else:
             synthesize(
-                scene["narration"],
+                narration,
                 workspace.audio(index),
                 settings.tts_voice,
                 settings.tts_rate,
                 settings.tts_pitch,
+                settings.language,
+                edge_voices,
             )
         wave = workspace.path(f"audio/scene_{index:02d}.wav")
         with atomic_output(wave) as temporary:
@@ -127,4 +177,39 @@ def voiceover(script, settings, workspace):
     if abs(sum(durations) - measured) > 0.1 * len(durations):
         raise RuntimeError("Scene durations do not match combined voiceover duration")
     write_json(workspace.durations, durations)
+    verify_spoken_language(settings, workspace)
     return durations
+
+
+def verify_spoken_language(settings, workspace):
+    if not settings.verify_tts_language:
+        return None
+    if workspace.voice_check.is_file():
+        return workspace.voice_check
+    try:
+        import whisper
+    except ImportError:
+        logger.warning("Whisper is unavailable; skipping the TTS language check")
+        result = {"status": "skipped", "reason": "whisper_unavailable"}
+        write_json(workspace.voice_check, result)
+        return result
+
+    model = whisper.load_model(settings.whisper_model)
+    audio = whisper.load_audio(str(workspace.voiceover))[: 30 * 16_000]
+    mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(audio)).to(model.device)
+    _, probabilities = model.detect_language(mel)
+    detected, confidence = max(probabilities.items(), key=lambda item: item[1])
+    expected = resolve(settings.language).whisper
+    result = {
+        "status": "passed" if detected == expected or confidence < 0.6 else "failed",
+        "expected": expected,
+        "detected": detected,
+        "confidence": float(confidence),
+    }
+    write_json(workspace.voice_check, result)
+    if result["status"] == "failed":
+        raise ValueError(
+            f"Voiceover language check failed: expected {expected}, "
+            f"detected {detected} ({confidence:.2f})"
+        )
+    return result

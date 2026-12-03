@@ -26,12 +26,19 @@ def main():
     parser.add_argument("--tts-provider")
     parser.add_argument("--elevenlabs-voice")
     parser.add_argument("--language")
+    parser.add_argument("--stock-search-mode", default="standard")
+    parser.add_argument("--stock-search-model")
+    parser.add_argument("--stock-max-queries")
+    parser.add_argument("--stock-max-candidates")
+    parser.add_argument("--stock-min-short-side")
     parser.add_argument("--bgm")
     narration = parser.add_mutually_exclusive_group()
     narration.add_argument("--voiceover", action="store_true", dest="voiceover_enabled")
     narration.add_argument("--no-voiceover", action="store_false", dest="voiceover_enabled")
     parser.set_defaults(voiceover_enabled=True)
     parser.add_argument("--no-subtitles", action="store_true")
+    parser.add_argument("--subtitles", action="store_true")
+    parser.add_argument("--random-bgm", action="store_true")
     parser.add_argument("--no-bgm", action="store_true")
     args = parser.parse_args()
     workspace = Workspace(args.resume)
@@ -66,7 +73,11 @@ def main():
                     {"narration": "This is an offline preview of your video.", "visual_keyword": "ocean waves"}]})
             elif step == "broll":
                 shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.clip(1))
+                from pipeline.stock_search import WEIGHTS
+                ranking = {"total":.8,"components":dict.fromkeys(WEIGHTS,.8),"weights":WEIGHTS,
+                           "reason":"Offline demo ranking; no live search", "basis":"Synthetic demo scores"}
                 write_json(workspace.sources, [{"scene_index": 1, "provider": "demo", "video_id": "local",
+                    **({"ranking":ranking} if args.stock_search_mode == "intelligent" else {}),
                     "page_url": "https://www.pexels.com/license/", "author": "Local test pattern", "keyword": "ocean waves",
                     "license_url": "https://www.pexels.com/license/"}])
             elif step == "voiceover":

@@ -50,16 +50,33 @@
 
 ## 5. Integration verification
 
-- [ ] 5.1 Run full backend `pytest` and focused FFmpeg integration tests with short generated fixtures;
+- [x] 5.1 Run full backend `pytest` and focused FFmpeg integration tests with short generated fixtures;
   verify narrated, BGM-only and silent MP4 stream metadata/duration, skip behavior and mode-changing
   resume without real provider calls; report unavailable FFmpeg checks instead of marking them passed.
-- [ ] 5.2 Run web `npm test`, `npm run lint`, `npm run build` and the relevant Playwright create/detail
+- [x] 5.2 Run web `npm test`, `npm run lint`, `npm run build` and the relevant Playwright create/detail
   flows; verify narration-off submission, subtitle lockout, music independence and ordinary narration.
 - [x] 5.3 Run `openspec validate add-optional-voiceover --strict` and `openspec validate --all --strict`;
   verify the implemented audio-mode contract remains coherent with the in-flight caption and
   bilingual plans without checking off their unrelated tasks.
 
 ## Workflow follow-up
+
+Verification on 2026-12-03:
+
+- Backend `pytest -q`: 253 passed, 13 integration tests deselected. API fixtures now use a
+  temporary file-backed SQLite database so concurrent request/worker sessions do not share
+  one transaction connection.
+- `pytest tests/test_render_integration.py -m integration -k audio_modes -q`: 3 passed,
+  using local FFmpeg/ffprobe and generated fixtures for narrated, music-only and silent output.
+  Existing CLI tests also passed for stage skipping, interrupted resumes and both mode transitions.
+- Web `npm test -- --pool=threads --maxWorkers=1`: 53 passed; `npm run lint` and
+  `npm run build` passed.
+- Playwright `studio.spec.ts`: 4 passed, including playback/download, ordinary narration,
+  silent creation, subtitle lockout/reset and independent music selection. Because the local
+  studio occupied ports 3000/8000, these ran from a temporary frontend copy with the same
+  source and dependencies on ports 3101/8101, against an isolated SQLite database/data root.
+  Temporary test tooling lives under ignored `.tools/`; no live providers were called.
+- Targeted and all-change strict OpenSpec validation passed (19 changes).
 
 - Keep `rust_api/` and `laravel_rust_api/` frozen; do not rewrite the pipeline or edit an existing `.env`.
 - Commit or archive only after the user explicitly asks. Retain the normal workspace authorization

@@ -1,0 +1,2 @@
+# Optional CPU/local embeddings for intelligent stock search; standard search does not import it.
+sentence-transformers>=3.4,<6

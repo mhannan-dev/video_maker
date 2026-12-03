@@ -231,7 +231,7 @@ def test_fifo_success_progress_and_original_flags(tmp_path, monkeypatch, databas
         with pytest.raises(ValueError, match="Cannot resume"):
             runner.resume(first.id)
         random = store.create("random", {**OPTIONS, "bgm":"random"})
-        assert "--bgm" not in runner.command_for(random) and "--no-bgm" not in runner.command_for(random)
+        assert "--random-bgm" in runner.command_for(random) and "--no-bgm" not in runner.command_for(random)
         music = tmp_path / "assets/bgm"
         music.mkdir(parents=True)
         (music / "song.mp3").touch()

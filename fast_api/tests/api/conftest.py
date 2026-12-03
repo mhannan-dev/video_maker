@@ -1,7 +1,6 @@
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
-from sqlalchemy.pool import StaticPool
 
 from app.db import upgrade_to_head
 
@@ -32,11 +31,12 @@ def quick_login(monkeypatch):
 
 
 @pytest.fixture
-def database_engine() -> Engine:
+def database_engine(tmp_path) -> Engine:
+    # API requests and the job worker use concurrent sessions. A single StaticPool
+    # connection lets one session's rollback undo another session's pending writes.
     engine = create_engine(
-        "sqlite://",
+        "sqlite:///" + (tmp_path / "test.sqlite3").as_posix(),
         connect_args={"check_same_thread":False},
-        poolclass=StaticPool,
     )
     upgrade_to_head(engine)
     yield engine

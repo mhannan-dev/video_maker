@@ -8,6 +8,7 @@ from app.runner import JobRunner
 from pipeline import cli
 from pipeline.config import Settings
 from pipeline.workspace import Workspace, write_json
+from pipeline.render import render_fingerprint
 
 
 def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
@@ -17,7 +18,21 @@ def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
     output = ws.output_path(tmp_path / "output")
     output.parent.mkdir()
     stages = {step: Mock() for step in cli.STEPS}
-    stages["render"].side_effect = output.touch
+    def broll():
+        write_json(ws.sources, [{}])
+        ws.clip(1).touch()
+    def speech():
+        ws.set_timing_mode("measured")
+        write_json(ws.durations, [1])
+        ws.audio(1).touch()
+        ws.voiceover.touch()
+    def render():
+        output.touch()
+        ws.set_render_fingerprint(render_fingerprint(Settings()))
+    stages["broll"].side_effect = broll
+    stages["voiceover"].side_effect = speech
+    stages["subtitles"].side_effect = ws.subtitles.touch
+    stages["render"].side_effect = render
     with caplog.at_level(logging.INFO):
         assert cli.run_pipeline("contract", Settings(), ws, tmp_path, stages=stages) == 0
     messages = [r.getMessage() for r in caplog.records]

@@ -7,6 +7,7 @@ import pytest
 from pipeline import cli
 from pipeline.config import Settings
 from pipeline.workspace import Workspace, read_json, write_json
+from pipeline.fingerprints import narration_options, caption_options, speech_inputs, caption_inputs
 
 
 def test_no_bgm_flag_and_mutual_exclusion():
@@ -87,6 +88,8 @@ def ready_workspace(root):
     write_json(ws.durations, [1])
     for path in (ws.clip(1), ws.audio(1), ws.voiceover, ws.subtitles):
         path.touch()
+    write_json(ws.path("speech_inputs.json"), speech_inputs(ws, narration_options(Settings())))
+    write_json(ws.path("caption_inputs.json"), caption_inputs(ws, caption_options(Settings())))
     return ws
 
 

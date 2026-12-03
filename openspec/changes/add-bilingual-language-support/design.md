@@ -24,6 +24,15 @@ See proposal.md for why. How the current code handles language:
 ElevenLabs voices are multilingual: the same voice speaks Bangla or English depending on the model, the text and `language_code`. Inferring language from a voice would be wrong for them. So the language is an explicit job option, and voices are filtered and validated against it.
 *Alternative:* derive language from the Edge voice locale. Rejected: it does not work for ElevenLabs and makes the UI order backwards.
 
+### Bangla is the default language
+
+The built-in default for `Settings.language` is `bn`. Narration is standard Bangladeshi Bangla (শুদ্ধ বাংলা, not regional dialect or Kolkata usage), with English as a per-job choice. The form opens on Bangla and lists English as the other option.
+
+- `TTS_VOICE` is a default only for the language its locale belongs to. `TTS_VOICE=en-US-AriaNeural` is the English default. A `bn` job without a voice uses the registry default `bn-BD-NabanitaNeural`, rather than being rejected for a locale mismatch. The same rule applies the other way round.
+- `GET /api/options` returns `default_language` and a default voice per language, so the form can switch languages without guessing.
+- Upgrading: an operator `.env` that already says `LANGUAGE=English` keeps English, because configuration wins over the built-in default. The README tells operators to set `LANGUAGE=bn` (or delete the line) to switch.
+- Old web jobs keep their stored language. Before this change, `create_job` stored `settings.language` (for example "English"), which resolves through the alias table, so resumed history doesn't silently switch to Bangla.
+
 ### Language registry
 ```python
 # pipeline/languages.py

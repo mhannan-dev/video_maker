@@ -9,17 +9,56 @@ import os
 from pathlib import Path
 import re
 from typing import Any, Iterator
+import unicodedata
 import uuid
+
+
+_BENGALI_CONSONANTS = {
+    "ক": "k", "খ": "kh", "গ": "g", "ঘ": "gh", "ঙ": "ng", "চ": "ch", "ছ": "chh",
+    "জ": "j", "ঝ": "jh", "ঞ": "ny", "ট": "t", "ঠ": "th", "ড": "d", "ঢ": "dh",
+    "ণ": "n", "ত": "t", "থ": "th", "দ": "d", "ধ": "dh", "ন": "n", "প": "p",
+    "ফ": "ph", "ব": "b", "ভ": "bh", "ম": "m", "য": "j", "র": "r", "ল": "l",
+    "শ": "sh", "ষ": "sh", "স": "s", "হ": "h", "ড়": "r", "ঢ়": "rh", "য়": "y",
+}
+_BENGALI_VOWELS = {
+    "অ": "o", "আ": "a", "ই": "i", "ঈ": "i", "উ": "u", "ঊ": "u", "ঋ": "ri",
+    "এ": "e", "ঐ": "oi", "ও": "o", "ঔ": "ou",
+}
+_BENGALI_SIGNS = {
+    "া": "a", "ি": "i", "ী": "i", "ু": "u", "ূ": "u", "ৃ": "ri", "ে": "e",
+    "ৈ": "oi", "ো": "o", "ৌ": "ou",
+}
+_BENGALI_OTHER = {"ং": "ng", "ঃ": "h", "ঁ": "n", "ৎ": "t"}
+
+
+def _transliterate_bengali(text: str) -> str:
+    output = []
+    for character in unicodedata.normalize("NFC", text):
+        if character in _BENGALI_CONSONANTS:
+            output.append(_BENGALI_CONSONANTS[character] + "a")
+        elif character in _BENGALI_VOWELS:
+            output.append(_BENGALI_VOWELS[character])
+        elif character in _BENGALI_SIGNS:
+            if output and output[-1].endswith("a"):
+                output[-1] = output[-1][:-1]
+            output.append(_BENGALI_SIGNS[character])
+        elif character == "্":
+            if output and output[-1].endswith("a"):
+                output[-1] = output[-1][:-1]
+        else:
+            output.append(_BENGALI_OTHER.get(character, character))
+    return "".join(output)
 
 
 def slugify(text: str, max_length: int = 60) -> str:
     """Convert text into a filesystem-safe lowercase slug."""
-    cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", str(text).strip().lower()).strip("-")
-    if not cleaned:
-        return "video"
+    transliterated = _transliterate_bengali(str(text)).translate(
+        str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+    )
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", transliterated.strip().lower()).strip("-")
     if len(cleaned) > max_length:
         cleaned = cleaned[:max_length].rstrip("-")
-    return cleaned or "video"
+    return cleaned
 
 
 def read_json(path: Path | str) -> Any:
@@ -75,7 +114,7 @@ class Workspace:
     ) -> "Workspace":
         """Create a timestamped run directory and standard subdirectories."""
         stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-        slug = slugify(topic)
+        slug = slugify(topic) or f"run-{uuid.uuid4().hex[:8]}"
         base = Path(base_dir)
         root = base / f"{stamp}_{slug}"
         suffix = 1
@@ -123,6 +162,10 @@ class Workspace:
     def subtitles(self) -> Path:
         return self.root / "subtitles.srt"
 
+    @property
+    def voice_check(self) -> Path:
+        return self.root / "voice_check.json"
+
     def clip(self, index: int) -> Path:
         return self.root / f"clips/scene_{index:02d}.mp4"
 
@@ -165,7 +208,7 @@ class Workspace:
         return stamp
 
     def output_path(self, output_dir: Path | str) -> Path:
-        """Return deterministic MP4 output path in output_dir from run timestamp and title slug."""
+        """Return a job-unique MP4 output path with a readable title suffix."""
         title_text = self.root.name.split("_", 1)[-1]
         if self.script.is_file():
             try:
@@ -174,13 +217,18 @@ class Workspace:
                     title_text = data["title"]
             except (OSError, json.JSONDecodeError):
                 pass
-        prefix = self._run_prefix()
-        if "_" in prefix:
-            stamp, collision = prefix.split("_", 1)
-            filename = f"{stamp}_{slugify(title_text)}_{collision}.mp4"
-        else:
-            filename = f"{prefix}_{slugify(title_text)}.mp4"
-        return Path(output_dir) / filename
+        # The full job identifier distinguishes different topics created in the
+        # same second, even when their generated titles (or title slugs) match.
+        title_slug = slugify(title_text) or self.root.name.split("_", 1)[-1]
+        path = Path(output_dir) / f"{self.root.name}_{title_slug}.mp4"
+        if not path.is_file():
+            # Runs rendered before job-unique names keep finding their video.
+            prefix = self._run_prefix()
+            stamp, _, collision = prefix.partition("_")
+            legacy = f"{stamp}_{title_slug}" + (f"_{collision}" if collision else "") + ".mp4"
+            if (Path(output_dir) / legacy).is_file():
+                return Path(output_dir) / legacy
+        return path
 
     def _read_valid_script(self) -> dict[str, Any] | None:
         if not self.script.is_file():
@@ -206,6 +254,8 @@ class Workspace:
         if step not in {"script", "broll", "voiceover", "subtitles", "render"}:
             raise ValueError(f"Unknown pipeline step: {step}")
         if self.path("pruned.json").is_file():
+            if output_dir is not None and render_options is not None:
+                return self.render_matches(output_dir, render_options)
             if output_dir is None:
                 if step == "voiceover" and not self.has_measured_timing():
                     return False
@@ -228,6 +278,14 @@ class Workspace:
             except (OSError, json.JSONDecodeError):
                 return False
             count = len(script["scenes"])
+            if render_options and render_options.get("stock_search"):
+                search = render_options["stock_search"]
+                expected = {"script":script, "format":render_options["video_format"],
+                            "resolution":render_options["output_resolution"], "search":search}
+                stored = self.path("broll_inputs.json")
+                if stored.exists() or search["mode"] == "intelligent":
+                    if not self.inputs_match("broll_inputs.json",expected):
+                        return False
             if not isinstance(sources, list) or len(sources) != count:
                 return False
             return all(self.clip(i).is_file() for i in range(1, count + 1))
@@ -238,6 +296,10 @@ class Workspace:
                 return False
             if not self.has_measured_timing():
                 return False
+            if render_options and render_options.get("narration") is not None:
+                from .fingerprints import speech_inputs
+                if not self.inputs_match("speech_inputs.json", speech_inputs(self, render_options["narration"])):
+                    return False
             try:
                 durations = read_json(self.durations)
             except (OSError, json.JSONDecodeError):
@@ -248,6 +310,10 @@ class Workspace:
             return all(self.audio(i).is_file() for i in range(1, count + 1))
 
         if step == "subtitles":
+            if render_options and render_options.get("captions") is not None:
+                from .fingerprints import caption_inputs
+                if not self.inputs_match("caption_inputs.json", caption_inputs(self, render_options["captions"])):
+                    return False
             return self.subtitles.is_file()
 
         if step == "render":
@@ -258,3 +324,9 @@ class Workspace:
             return self.output_path(output_dir).is_file()
 
         raise ValueError(f"Unknown pipeline step: {step}")
+
+    def inputs_match(self, filename, expected):
+        try:
+            return read_json(self.path(filename)) == expected
+        except (OSError, ValueError, UnicodeError):
+            return False

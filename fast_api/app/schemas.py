@@ -21,6 +21,7 @@ class CreateJob(BaseModel):
     subtitles_enabled: bool = False
     bgm: str = Field(default="random", min_length=1, max_length=255)
     tts_provider: Literal["edge", "elevenlabs"] | None = None
+    stock_search_mode: Literal["standard", "intelligent"] | None = None
 
     @field_validator("bgm")
     @classmethod

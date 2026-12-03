@@ -1,5 +1,6 @@
 """Database-backed job records and safe discovery of CLI workspaces."""
 from copy import deepcopy
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,7 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from pipeline.config import Settings, redact
-from pipeline.workspace import Workspace, read_json
+from pipeline.workspace import Workspace, read_json, write_json
 from .db import JobRecord, JobSourceRecord, persist_job_record
 
 STEPS = ("script", "broll", "voiceover", "subtitles", "render")
@@ -120,7 +121,9 @@ class JobStore:
 
     def save(self, job, workspace_id=_UNSET):
         with self.lock:
-            self._workspace_directory(job.id)
+            directory = self._workspace_directory(job.id)
+            if directory.is_dir() and not (directory / "managed.json").exists():
+                write_json(directory / "managed.json", {"managed": True})
             clean, values = self._values(job, workspace_id)
             persist_job_record(self.engine, values)
             return deepcopy(clean)
@@ -241,7 +244,7 @@ class JobStore:
                 select(JobSourceRecord).where(JobSourceRecord.job_id == job_id)
                 .order_by(JobSourceRecord.scene)
             ).all()
-        return [{
+        result = [{
             "scene_index":record.scene,
             "provider":record.provider,
             "video_id":record.video_id,
@@ -251,6 +254,19 @@ class JobStore:
             **({"file":record.file} if record.file is not None else {}),
             **({"license_url":record.license_url} if record.license_url is not None else {}),
         } for record in records]
+        try:
+            manifest = read_json(self.workspace(job_id).sources)
+            details = {(item["scene_index"],item["provider"],str(item["video_id"])):item
+                       for item in manifest if isinstance(item,dict)}
+            from pipeline.stock_search import public_ranking
+            for item in result:
+                saved = details.get((item["scene_index"],item["provider"],str(item["video_id"])),{})
+                ranking = public_ranking(saved.get("ranking"))
+                if ranking is not None:
+                    item["ranking"] = ranking
+        except (KeyError,OSError,ValueError,TypeError):
+            pass
+        return result
 
     def get(self, job_id):
         with self.lock:
@@ -308,6 +324,24 @@ class JobStore:
                 .order_by(JobRecord.created_at.desc(), JobRecord.id.desc())
             ).all()
         return [self._from_record(record) for record in records]
+
+    def output_is_unique(self, job_id, filename):
+        with Session(self.engine) as session:
+            return session.scalar(select(JobRecord.id).where(
+                JobRecord.output_file == filename, JobRecord.id != job_id
+            ).limit(1)) is None
+
+    @contextmanager
+    def retention_candidates(self):
+        # Hold the same lock used by worker/cancel/resume through deletion.
+        with self.lock:
+            with Session(self.engine) as session:
+                rows = session.execute(select(JobRecord.id, JobRecord.status)).all()
+            for identifier, _ in rows:
+                directory = self._workspace_directory(identifier)
+                if directory.is_dir() and not (directory / "managed.json").exists():
+                    write_json(directory / "managed.json", {"managed": True})
+            yield {identifier for identifier, status in rows if status == "succeeded"}
 
     def get_for_workspace(self, job_id, workspace_id):
         self._workspace_directory(job_id)

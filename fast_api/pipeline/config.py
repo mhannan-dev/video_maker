@@ -10,9 +10,12 @@ from typing import Any, Iterable, Mapping
 
 from dotenv import dotenv_values
 
+from .languages import resolve
+
 _secrets: set[str] = set()
 
-_INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days"}
+_INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days",
+               "stock_max_queries", "stock_max_candidates", "stock_min_short_side"}
 _FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
 _SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key")
 _OUTPUT_RESOLUTIONS = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)}
@@ -57,7 +60,12 @@ class SecretFilter(logging.Filter):
 def _coerce_value(field_name: str, raw: Any) -> Any:
     if raw is None:
         return None
-    if field_name in {"bgm_disabled", "subtitles_enabled", "voiceover_enabled"}:
+    if field_name in {
+        "bgm_disabled",
+        "subtitles_enabled",
+        "voiceover_enabled",
+        "verify_tts_language",
+    }:
         if isinstance(raw, bool):
             return raw
         value = str(raw).strip().lower()
@@ -117,22 +125,29 @@ class Settings:
     elevenlabs_api_key: str = ""
     deepseek_model: str = "deepseek-chat"
     tts_provider: str = "edge"
-    tts_voice: str = "en-US-AriaNeural"
+    tts_voice: str = ""
     tts_rate: str = "+0%"
     tts_pitch: str = "+0Hz"
     elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
     elevenlabs_model_id: str = "eleven_multilingual_v2"
+    elevenlabs_model_id_bn: str = ""
     whisper_model: str = "base"
-    language: str = "English"
+    language: str = "bn"
     target_duration: float = 60
     video_format: str = "landscape"
     output_resolution: str = "1080p"
     frame_rate: int = 30
     bgm_volume: float = 0.15
-    sub_font: str = "Arial"
+    sub_font: str = ""
+    sub_font_bn: str = ""
     sub_font_size: int = 24
     sub_color: str = "&H00FFFFFF"
     fallback_keyword: str = "nature"
+    stock_search_mode: str = "standard"
+    stock_search_model: str = "deepseek-flash"
+    stock_max_queries: int = 3
+    stock_max_candidates: int = 30
+    stock_min_short_side: int = 360
     script_attempts: int = 3
     sub_max_words: int = 6
     scene_gap: float = 0.25
@@ -140,9 +155,24 @@ class Settings:
     bgm_disabled: bool = False
     subtitles_enabled: bool = True
     voiceover_enabled: bool = True
+    verify_tts_language: bool = True
     temp_retention_days: int = 20
 
     def __post_init__(self) -> None:
+        language = resolve(self.language)
+        object.__setattr__(self, "language", language.code)
+        voice = self.tts_voice.strip()
+        if not voice or voice.split("-", 1)[0].casefold() != language.code:
+            object.__setattr__(self, "tts_voice", language.edge_default)
+        if self.stock_search_mode not in {"standard", "intelligent"}:
+            raise ValueError("STOCK_SEARCH_MODE must be standard or intelligent")
+        if not self.stock_search_model.strip():
+            raise ValueError("STOCK_SEARCH_MODEL must not be empty")
+        for field, low, high in (("stock_max_queries",1,3),("stock_max_candidates",1,60),
+                                 ("stock_min_short_side",90,2160)):
+            value = getattr(self, field)
+            if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
+                raise ValueError(f"{field.upper()} must be an integer between {low} and {high}")
         if not self.voiceover_enabled and self.subtitles_enabled:
             object.__setattr__(self, "subtitles_enabled", False)
         if self.tts_provider not in ("edge", "elevenlabs"):
@@ -177,6 +207,13 @@ class Settings:
         if self.scene_gap < 0:
             raise ValueError(f"SCENE_GAP must be >= 0, got {self.scene_gap}")
         register_secrets(getattr(self, name) for name in _SECRET_FIELDS)
+
+    @property
+    def subtitle_font(self) -> str:
+        language = resolve(self.language)
+        if language.code == "bn" and self.sub_font_bn.strip():
+            return self.sub_font_bn
+        return self.sub_font.strip() or language.font
 
     @property
     def resolution(self) -> tuple[int, int]:

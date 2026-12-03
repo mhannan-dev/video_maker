@@ -77,7 +77,7 @@ def test_atomic_write_and_done_checks(tmp_path):
     out_dir.mkdir()
     assert not ws.done("render", out_dir)
     out_file = ws.output_path(out_dir)
-    assert out_file.name == "20260101-100000_my-topic.mp4"
+    assert out_file.name == "20260101-100000_topic_my-topic.mp4"
     out_file.touch()
     assert ws.done("render", out_dir)
     narrated = render_fingerprint(Settings())
@@ -114,3 +114,14 @@ def test_pruned_workspace_is_complete_only_while_final_video_exists(tmp_path):
 
     video.unlink()
     assert not any(ws.done(step, output_dir) for step in ("script", "broll", "voiceover", "subtitles", "render"))
+
+
+def test_output_path_finds_video_rendered_with_legacy_name(tmp_path):
+    ws = Workspace.create(tmp_path / "temp", "Old Run", now=datetime(2026, 1, 2, 3, 4, 5))
+    write_json(ws.script, {"title": "Old Title", "scenes": [{"narration": "x"}]})
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+    assert ws.output_path(out_dir).name == "20260102-030405_old-run_old-title.mp4"
+    legacy = out_dir / "20260102-030405_old-title.mp4"
+    legacy.write_bytes(b"mp4")
+    assert ws.output_path(out_dir) == legacy

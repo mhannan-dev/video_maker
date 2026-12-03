@@ -68,7 +68,9 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
     def retention_loop():
         while not retention_stop.is_set():
             try:
-                prune_workspaces(root / "assets/temp", root / "output", retention_days)
+                with store.retention_candidates() as candidates:
+                    prune_workspaces(root / "assets/temp", root / "output", retention_days,
+                                     managed_candidates=candidates)
             except Exception as error:
                 logger.warning("Temporary workspace cleanup failed: %s", redact(error))
             if retention_stop.wait(retention_interval_seconds):
@@ -304,6 +306,12 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             raise RequestValidationError([{"type":"value_error", "loc":("body","bgm"),
                 "msg":"Choose a music file from the available list", "input":body.bgm}])
         settings = options.settings()
+        stock_mode = body.stock_search_mode or settings.stock_search_mode
+        if stock_mode == "intelligent" and not fake:
+            from pipeline.stock_embeddings import embedding_ready
+            if not settings.deepseek_api_key or not embedding_ready(root):
+                raise RequestValidationError([{"type":"value_error","loc":("body","stock_search_mode"),
+                    "msg":"Intelligent search needs DEEPSEEK_API_KEY and the prepared local embedding model; see setup"}])
         provider = body.tts_provider or settings.tts_provider
         voiceover_enabled = (
             settings.voiceover_enabled
@@ -315,8 +323,13 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         available_music = bgm_files(root)
         if selected_bgm == "random" and available_music:
             selected_bgm = random.choice(available_music)
+        elif selected_bgm == "random":
+            selected_bgm = "none"
         music_info = track_info(root, selected_bgm) or {}
         job = store.create(body.topic, {"duration":body.duration, "format":body.format,
+            "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
+            "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
+            "stock_min_short_side":settings.stock_min_short_side,
             "resolution":body.resolution, "frame_rate":body.frame_rate,
             "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
             "voice":body.voice or (settings.elevenlabs_voice_id if provider=="elevenlabs" else settings.tts_voice),
@@ -362,7 +375,21 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             path = store.workspace(job_id).sources
         except KeyError:
             return []
-        return read_json(path) if path.is_file() else []
+        if not path.is_file():
+            return []
+        from pipeline.stock_search import public_ranking
+        fields = {"scene_index","provider","video_id","page_url","author","keyword","file","license_url"}
+        saved = read_json(path)
+        result = []
+        for item in saved if isinstance(saved,list) else []:
+            if not isinstance(item,dict):
+                continue
+            source = {key:value for key,value in item.items() if key in fields}
+            ranking = public_ranking(item.get("ranking"))
+            if ranking is not None:
+                source["ranking"] = ranking
+            result.append(source)
+        return result
 
     @application.get("/api/jobs/{job_id}/video")
     def video(job_id: str, download: bool = False, context: AuthContext = Depends(current_auth)):
@@ -373,6 +400,8 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             raise HTTPException(404, "Video not available") from None
         filename = job.output_file
         if job.status != "succeeded" or not filename or Path(filename).name != filename:
+            raise HTTPException(404, "Video not available")
+        if not store.output_is_unique(job.id, filename):
             raise HTTPException(404, "Video not available")
         base = (root / "output").resolve()
         path = (base / filename).resolve()

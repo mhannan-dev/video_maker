@@ -8,6 +8,49 @@ from pipeline.workspace import Workspace, write_json
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.parametrize("narration,music", [(True, True), (False, True), (False, False)])
+def test_real_audio_modes(tmp_path, narration, music):
+    """Probe actual outputs, with stale speech and audible source clips present."""
+    from pipeline.timing import write_non_narrated_durations
+
+    if not (ffmpeg_available() and ffprobe_available()):
+        pytest.skip("FFmpeg + ffprobe required")
+    ws = Workspace.create(tmp_path / "temp", "audio-modes")
+    script = {"title": "Audio modes", "scenes": [{}, {}, {}]}
+    write_json(ws.script, script)
+    settings = Settings(target_duration=2, frame_rate=25, output_resolution="720p",
+                        voiceover_enabled=narration, subtitles_enabled=False,
+                        bgm_disabled=not music)
+    for index in range(1, 4):
+        run_ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=160x90:rate=25",
+                    "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+                    "-t", "0.4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(ws.clip(index))])
+    if narration:
+        write_json(ws.durations, [0.68, 0.68, 0.64])
+        run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                    "-t", "2", str(ws.voiceover)])
+    else:
+        # Invalid stale files make accidental reads/probes fail rather than go unnoticed.
+        ws.voiceover.write_bytes(b"obsolete speech")
+        ws.subtitles.write_bytes(b"obsolete captions")
+        write_non_narrated_durations(script, settings, ws)
+    bgm = tmp_path / "bgm"
+    bgm.mkdir()
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000",
+                "-t", "0.4", str(bgm / "music.wav")])
+    output = render_video(script, settings, ws, tmp_path / "out", bgm, tmp_path / "fonts")
+    metadata = probe(output)
+    video = next(s for s in metadata["streams"] if s["codec_type"] == "video")
+    audio = [s for s in metadata["streams"] if s["codec_type"] == "audio"]
+    assert video["codec_name"] == "h264" and video["avg_frame_rate"] == "25/1"
+    assert abs(float(video["duration"]) - 2) <= 1 / 25 + 1e-6
+    assert abs(float(metadata["format"]["duration"]) - 2) <= 1 / 25 + 1e-6
+    assert len(audio) == int(narration or music)
+    if audio:
+        assert audio[0]["codec_name"] == "aac"
+
+
 @pytest.mark.parametrize("format,quality,resolution", [
     ("landscape", "720p", (1280,720)),
     ("vertical", "720p", (720,1280)),

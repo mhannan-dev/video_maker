@@ -16,6 +16,10 @@ from .subtitles import transcribe
 from .timing import write_non_narrated_durations
 from .tts import voiceover
 from .workspace import Workspace, read_json
+from .workspace import write_json
+from .fingerprints import narration_options, caption_options, speech_inputs, caption_inputs
+from .languages import resolve
+from .fonts import has_bengali_glyph
 
 logger = logging.getLogger(__name__)
 STEPS = ("script", "broll", "voiceover", "subtitles", "render")
@@ -34,6 +38,11 @@ def parser():
     result.add_argument("--voice")
     result.add_argument("--elevenlabs-voice", help="ElevenLabs voice ID")
     result.add_argument("--language")
+    result.add_argument("--stock-search-mode", choices=("standard","intelligent"))
+    result.add_argument("--stock-search-model")
+    result.add_argument("--stock-max-queries", type=int)
+    result.add_argument("--stock-max-candidates", type=int)
+    result.add_argument("--stock-min-short-side", type=int)
     narration = result.add_mutually_exclusive_group()
     narration.add_argument("--voiceover", action="store_true", dest="voiceover_enabled", default=None,
                            help="Render with narration")
@@ -42,7 +51,10 @@ def parser():
     music = result.add_mutually_exclusive_group()
     music.add_argument("--bgm", type=Path, help="Specific licensed music file")
     music.add_argument("--no-bgm", action="store_true", default=None, help="Render without background music")
-    result.add_argument("--no-subtitles", action="store_false", dest="subtitles_enabled", default=None, help="Skip transcription and render without subtitles")
+    music.add_argument("--random-bgm", action="store_true", default=None, help="Choose music from the library, overriding installation music settings")
+    captions = result.add_mutually_exclusive_group()
+    captions.add_argument("--subtitles", action="store_true", dest="subtitles_enabled", default=None)
+    captions.add_argument("--no-subtitles", action="store_false", dest="subtitles_enabled", default=None, help="Skip transcription and render without subtitles")
     result.add_argument("--resume", type=Path, help="Reuse a previous run workspace")
     result.add_argument("--cleanup", action="store_true", help="Remove intermediates after success")
     return result
@@ -50,16 +62,20 @@ def parser():
 
 def settings_overrides(args):
     return {"target_duration": args.duration, "video_format": args.format,
+            "stock_search_mode":args.stock_search_mode, "stock_search_model":args.stock_search_model,
+            "stock_max_queries":args.stock_max_queries, "stock_max_candidates":args.stock_max_candidates,
+            "stock_min_short_side":args.stock_min_short_side,
             "output_resolution": args.resolution, "frame_rate": args.frame_rate,
             "tts_provider": args.tts_provider,
             "tts_voice": args.voice, "elevenlabs_voice_id": args.elevenlabs_voice,
             "language": args.language,
             "voiceover_enabled": args.voiceover_enabled,
-            "bgm_file": str(args.bgm.resolve()) if args.bgm else None,
-            "bgm_disabled": args.no_bgm, "subtitles_enabled": args.subtitles_enabled}
+            "bgm_file": str(args.bgm.resolve()) if args.bgm else ("" if args.random_bgm else None),
+            "bgm_disabled": False if args.bgm or args.random_bgm else args.no_bgm,
+            "subtitles_enabled": args.subtitles_enabled}
 
 
-def preflight(settings, workspace=None, resume=False, output_dir=None):
+def preflight(settings, workspace=None, resume=False, output_dir=None, project_root=None):
     problems = []
     def needed(step):
         return not (
@@ -71,6 +87,13 @@ def preflight(settings, workspace=None, resume=False, output_dir=None):
         problems.append("DEEPSEEK_API_KEY is required")
     if needed("broll") and not settings.pexels_api_key and not settings.pixabay_api_key:
         problems.append("PEXELS_API_KEY or PIXABAY_API_KEY is required")
+    if needed("broll") and settings.stock_search_mode == "intelligent":
+        from .stock_embeddings import embedding_ready
+        if not settings.deepseek_api_key:
+            problems.append("DEEPSEEK_API_KEY is required for intelligent stock search")
+        if not embedding_ready(PROJECT_ROOT):
+            problems.append("Intelligent search needs local embeddings: install fast_api/requirements-search.txt "
+                            "and run python -m pipeline.stock_embeddings --prepare from fast_api/")
     if (
         settings.voiceover_enabled
         and needed("voiceover")
@@ -78,10 +101,26 @@ def preflight(settings, workspace=None, resume=False, output_dir=None):
         and not settings.elevenlabs_api_key
     ):
         problems.append("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
+    if settings.voiceover_enabled and needed("voiceover") and settings.tts_provider == "edge":
+        language = resolve(settings.language)
+        voice_locale = settings.tts_voice.split("-", 1)[0].casefold()
+        if voice_locale != language.code:
+            problems.append(
+                f"TTS_VOICE {settings.tts_voice!r} does not match language {language.code}"
+            )
     if not ffmpeg_available():
         problems.append("FFmpeg must be installed and available on PATH")
     elif settings.subtitles_enabled and not has_subtitles_filter():
         problems.append("FFmpeg must include the subtitles filter (libass)")
+    if settings.language == "bn" and settings.subtitles_enabled:
+        root = Path(project_root) if project_root is not None else (
+            workspace.root.parents[2] if workspace is not None else PROJECT_ROOT
+        )
+        if not has_bengali_glyph(root / "assets/fonts"):
+            problems.append(
+                "Bangla subtitles require a font containing Bengali glyph U+0995 (ক) "
+                "in assets/fonts/"
+            )
     if not ffprobe_available():
         problems.append("ffprobe must be installed and available on PATH")
     if not settings.bgm_disabled and settings.bgm_file and not Path(settings.bgm_file).is_file():
@@ -115,7 +154,12 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
     try:
         if cleanup and workspace.root.parent != (project_root / "assets/temp").resolve():
             raise ValueError("Cleanup is restricted to this project's assets/temp/ run directories")
-        preflight(settings, workspace, resume, output_dir)
+        workspace.ensure_dirs()
+        if workspace.path("pruned.json").is_file() and not workspace.render_matches(output_dir, render_options):
+            # Retained script/metadata remain useful. Recreate only missing or stale
+            # stages; do not regenerate a script from the absent resume topic.
+            workspace.path("pruned.json").unlink()
+        preflight(settings, workspace, resume, output_dir, project_root)
         for step in STEPS:
             if step == "voiceover" and not settings.voiceover_enabled:
                 write_non_narrated_durations(read_json(workspace.script), settings, workspace)
@@ -130,7 +174,20 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
                 logger.info("Skipping completed step %s", step)
                 continue
             logger.info("Starting step %s", step)
+            if step in {"broll", "voiceover", "subtitles"}:
+                # An old output must not appear current if regeneration fails midway.
+                workspace.set_render_fingerprint({})
+            if step == "voiceover":
+                workspace.subtitles.unlink(missing_ok=True)
+                workspace.path("caption_inputs.json").unlink(missing_ok=True)
+                workspace.path("speech_inputs.json").unlink(missing_ok=True)
             stages[step]()
+            if step == "voiceover":
+                write_json(workspace.path("speech_inputs.json"), speech_inputs(workspace, narration_options(settings)))
+            elif step == "subtitles":
+                write_json(workspace.path("caption_inputs.json"), caption_inputs(workspace, caption_options(settings)))
+            elif step == "render":
+                workspace.path("pruned.json").unlink(missing_ok=True)
             logger.info("Finished step %s", step)
         output = workspace.output_path(output_dir)
         if not output.is_file():

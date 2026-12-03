@@ -3,7 +3,7 @@
 ## 1. Language registry and configuration
 
 - [ ] 1.1 Create `fast_api/pipeline/languages.py` with the `Language` dataclass, the `bn` and `en` entries from design.md and `resolve()` (codes and aliases, case-insensitive, `ValueError` listing `bn`/`en`); tests for every alias, unknown values and whitespace; verify `cd fast_api; pytest tests/test_languages.py` passes
-- [ ] 1.2 Make `Settings.language` store the resolved code (default `en`), accept legacy names from `.env` and `--language`, and add `VERIFY_TTS_LANGUAGE` (bool, default true), `SUB_FONT_BN` and `ELEVENLABS_MODEL_ID_BN` (optional); update `.env.example`; tests for precedence and legacy values; verify `pytest tests/test_config.py tests/test_cli.py` passes
+- [ ] 1.2 Make `Settings.language` store the resolved code (default `bn`), accept legacy names from `.env` and `--language`, and add `VERIFY_TTS_LANGUAGE` (bool, default true), `SUB_FONT_BN` and `ELEVENLABS_MODEL_ID_BN` (optional); update `.env.example` to `LANGUAGE=bn` and remove the hard-coded English `TTS_VOICE` (an unset voice means the language's registry default); make `TTS_VOICE` apply only to the language its locale belongs to; tests for precedence and legacy values; verify `pytest tests/test_config.py tests/test_cli.py` passes
 
 ## 2. Text normalisation and file names
 

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import queue
+import random
 import re
 import signal
 import subprocess
@@ -18,10 +19,19 @@ def stop_tree(process):
     if process.poll() is not None:
         return
     if os.name == "nt":
-        result = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            capture_output=True, timeout=6, check=False)
-        if result.returncode and process.poll() is None:
-            raise RuntimeError("Could not stop the job process tree")
+        try:
+            result = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True, timeout=15, check=False)
+            failed = result.returncode != 0
+        except subprocess.TimeoutExpired:
+            # A slow taskkill must not crash the worker; fall back to the direct child.
+            failed = True
+        if failed and process.poll() is None:
+            process.kill()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("Could not stop the job process tree") from None
     else:
         try:
             os.killpg(process.pid, signal.SIGTERM)
@@ -73,12 +83,17 @@ class JobRunner:
             "--resolution", options.get("resolution", "1080p"),
             # Always explicit: a job keeps its stored rate even if FRAME_RATE changes later.
             "--fps", str(options.get("frame_rate", 30))]
+        command += ["--stock-search-mode",options.get("stock_search_mode","standard"),
+                    "--stock-search-model",options.get("stock_search_model","deepseek-flash"),
+                    "--stock-max-queries",str(options.get("stock_max_queries",3)),
+                    "--stock-max-candidates",str(options.get("stock_max_candidates",30)),
+                    "--stock-min-short-side",str(options.get("stock_min_short_side",360))]
         voiceover_enabled = options.get("voiceover_enabled", True)
         if not isinstance(voiceover_enabled, bool):
             raise ValueError("Saved voiceover_enabled option must be a boolean")
         command.append("--voiceover" if voiceover_enabled else "--no-voiceover")
-        if not voiceover_enabled or not options.get("subtitles_enabled", True):
-            command.append("--no-subtitles")
+        command.append("--subtitles" if voiceover_enabled and options.get("subtitles_enabled", True)
+                       else "--no-subtitles")
         provider = options.get("tts_provider", "edge")
         command += ["--tts-provider", provider]
         if provider == "elevenlabs":
@@ -86,7 +101,9 @@ class JobRunner:
         music = options.get("bgm", "random")
         if music == "none":
             command.append("--no-bgm")
-        elif music != "random":
+        elif music == "random":
+            command.append("--random-bgm")
+        else:
             # Re-validate persisted options at execution, including symlinks.
             from .options import bgm_files
             if music not in bgm_files(self.store.root):
@@ -157,6 +174,16 @@ class JobRunner:
                 if job.status != "queued" or job.queue_generation != generation or self.stop.is_set():
                     return
                 Settings.load(self.store.root / ".env")
+                if job.options.get("bgm", "random") == "random":
+                    # Legacy jobs may still contain an unresolved random choice.
+                    # Save the selected track and its credits before launching it.
+                    from .options import bgm_files
+                    from .audio_library import track_info
+                    tracks = bgm_files(self.store.root)
+                    selected = random.choice(tracks) if tracks else "none"
+                    info = track_info(self.store.root, selected) or {}
+                    job.options.update(bgm=selected, bgm_attribution=info.get("attribution", ""),
+                                       bgm_title=info.get("title", ""))
                 command = self.command_for(job)
                 job.status, job.updated_at = "running", now()
                 job.attempts.append({"started_at": now(), "ended_at": None, "exit_code": None})
