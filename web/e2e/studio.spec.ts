@@ -90,8 +90,9 @@ test("provider switching is saved and the mobile form fits its viewport",async({
 test("voiceover can be disabled for a silent video",async({page})=>{
   await page.goto("/");
   await page.getByRole("switch",{name:/Voiceover/}).uncheck();
-  await expect(page.getByLabel("Subtitles")).toBeDisabled();
-  await expect(page.getByLabel("Subtitles")).toHaveValue("disabled");
+  // Subtitles is a switch; it is locked off while there is no voiceover.
+  await expect(page.getByRole("switch",{name:/Subtitles/})).toBeDisabled();
+  await expect(page.getByRole("switch",{name:/Subtitles/})).not.toBeChecked();
   await page.getByLabel(/Background music/).selectOption("none");
   await page.getByLabel(/What's your video about/).fill("A quiet ocean");
   const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
@@ -116,15 +117,15 @@ test("music stays independent when voiceover is toggled",async({page})=>{
   await page.goto("/");
   const music=page.getByLabel(/Background music/);
   await music.selectOption(track.filename);
-  await page.getByLabel("Subtitles").selectOption("enabled");
+  await page.getByRole("switch",{name:/Subtitles/}).check();
   const voiceover=page.getByRole("switch",{name:/Voiceover/});
   await voiceover.uncheck();
   await expect(music).toBeEnabled();
   await expect(music).toHaveValue(track.filename);
-  await expect(page.getByLabel("Subtitles")).toBeDisabled();
+  await expect(page.getByRole("switch",{name:/Subtitles/})).toBeDisabled();
   await voiceover.check();
-  await expect(page.getByLabel("Subtitles")).toBeEnabled();
-  await expect(page.getByLabel("Subtitles")).toHaveValue("disabled");
+  await expect(page.getByRole("switch",{name:/Subtitles/})).toBeEnabled();
+  await expect(page.getByRole("switch",{name:/Subtitles/})).not.toBeChecked();
   await voiceover.uncheck();
   await page.getByLabel(/What's your video about/).fill("Ocean waves with music");
   const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");

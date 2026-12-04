@@ -29,6 +29,7 @@ def main():
     parser.add_argument("--stock-search-mode", default="standard")
     parser.add_argument("--effects", choices=("off", "subtle"), default="off")
     parser.add_argument("--frame-fit", choices=("auto", "crop", "blur"))
+    parser.add_argument("--visual-generation-mode", choices=("off", "image", "video"))
     parser.add_argument("--stock-search-model")
     parser.add_argument("--stock-max-queries")
     parser.add_argument("--stock-max-candidates")
@@ -81,6 +82,12 @@ def main():
                 write_json(workspace.script, {"title": args.topic, "scenes": [
                     {"narration": "This is an offline preview of your video.", "visual_keyword": "ocean waves"}]})
             elif step == "broll":
+                if os.environ.get("FAKE_SOURCE_KIND") == "card":
+                    # A text-card scene: no footage file, no licence.
+                    write_json(workspace.sources, [{"scene_index": 1, "kind": "card", "provider": "generated",
+                        "video_id": "", "page_url": "", "author": "", "keyword": "ocean waves"}])
+                    print(f"INFO Finished step {step}", file=sys.stderr, flush=True)
+                    continue
                 shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.clip(1))
                 from pipeline.stock_search import WEIGHTS
                 ranking = {"total":.8,"components":dict.fromkeys(WEIGHTS,.8),"weights":WEIGHTS,

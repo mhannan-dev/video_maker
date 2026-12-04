@@ -69,6 +69,7 @@ def parser():
     result.add_argument("--stock-max-queries", type=int)
     result.add_argument("--stock-max-candidates", type=int)
     result.add_argument("--stock-min-short-side", type=int)
+    result.add_argument("--visual-generation-mode", choices=("off", "image", "video"))
     narration = result.add_mutually_exclusive_group()
     narration.add_argument("--voiceover", action="store_true", dest="voiceover_enabled", default=None,
                            help="Render with narration")
@@ -106,6 +107,7 @@ def settings_overrides(args):
             "stock_search_mode":args.stock_search_mode, "stock_search_model":args.stock_search_model,
             "stock_max_queries":args.stock_max_queries, "stock_max_candidates":args.stock_max_candidates,
             "stock_min_short_side":args.stock_min_short_side,
+            "visual_generation_mode":args.visual_generation_mode,
             "output_resolution": args.resolution, "frame_rate": args.frame_rate,
             "tts_provider": args.tts_provider,
             "tts_voice": args.voice, "elevenlabs_voice_id": args.elevenlabs_voice,
@@ -134,7 +136,8 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
     if needed("script") and not settings.deepseek_api_key:
         problems.append("DEEPSEEK_API_KEY is required")
     has_stock_provider = bool(settings.pexels_api_key or settings.pixabay_api_key or settings.unsplash_access_key)
-    if (needed("broll") and not has_stock_provider and not settings.fallback_cards):
+    generation_available = (settings.visual_generation_mode != "off" and bool(settings.replicate_api_token))
+    if (needed("broll") and not has_stock_provider and not settings.fallback_cards and not generation_available):
         problems.append("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     if needed("broll") and settings.stock_search_mode == "intelligent" and has_stock_provider:
         from .stock_embeddings import embedding_ready

@@ -45,16 +45,16 @@ def photo_command(source, destination, duration, resolution, frame_rate, index):
     width, height = resolution
     wide, tall = width * 3 // 2, height * 3 // 2
     motion = index % 4
+    # Linear in on/(R·D), so the whole motion spans the scene whatever its length.
+    progress = f"min(on/({frame_rate}*{duration}),1)"
     if motion == 1:
-        zoom = "if(eq(on,1),1.0,min(zoom+0.001,1.12))"
-        x = "iw/2-(iw/zoom/2)"
+        zoom, x = f"1+0.12*{progress}", "iw/2-(iw/zoom/2)"
     elif motion == 2:
-        zoom = "if(eq(on,1),1.12,max(zoom-0.001,1.0))"
-        x = "iw/2-(iw/zoom/2)"
+        zoom, x = f"1.12-0.12*{progress}", "iw/2-(iw/zoom/2)"
     elif motion == 3:
-        zoom, x = "1.12", f"(iw-iw/zoom)*on/({frame_rate}*{duration})"
+        zoom, x = "1.12", f"(iw-iw/zoom)*{progress}"
     else:
-        zoom, x = "1.12", f"(iw-iw/zoom)*(1-on/({frame_rate}*{duration}))"
+        zoom, x = "1.12", f"(iw-iw/zoom)*(1-{progress})"
     y = "ih/2-(ih/zoom/2)"
     filters = (f"scale={wide}:{tall}:force_original_aspect_ratio=increase,crop={wide}:{tall},"
                f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={width}x{height}:fps={frame_rate},setsar=1")
@@ -332,6 +332,11 @@ def render_fingerprint(settings):
                          "pixabay":bool(settings.pixabay_api_key),
                          "unsplash":bool(settings.unsplash_access_key)},
         },
+        "ai_generation":{"mode":settings.visual_generation_mode,
+                         "configured":bool(settings.replicate_api_token),
+                         "image_model":settings.replicate_image_model,
+                         "video_model":settings.replicate_video_model,
+                         "max_scenes":settings.ai_max_scenes},
         "voiceover_enabled": settings.voiceover_enabled,
         "narration": narration_options(settings) if settings.voiceover_enabled else None,
         "captions": caption_options(settings) if settings.subtitles_enabled else None,

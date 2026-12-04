@@ -25,6 +25,23 @@ test("subtle effects are initially selected and saved, and can be switched off",
   expect(JSON.parse(request.mock.calls[1][1]!.body as string).effects_mode).toBe("off");
 });
 
+test.each(["image","video"] as const)("AI %s generation is opt-in and submitted with the job",async(mode)=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={{...options,visual_generation:{modes:["off","image","video"],default:"off",configured:true,image_model:"black-forest-labs/flux-schnell",video_model:"google/veo-3.1-fast",max_scenes:3}}} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByLabelText("Unmatched scene visuals")).toHaveValue("off");
+  fireEvent.change(screen.getByLabelText("Unmatched scene visuals"),{target:{value:mode}});
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Rare coral reef"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).visual_generation_mode).toBe(mode);
+});
+
+test("AI generated source shows its model without stock source links",()=>{
+  render(<JobView job={base} sources={[{scene_index:1,provider:"replicate",video_id:"prediction",page_url:"",author:"",keyword:"reef",kind:"photo",model:"black-forest-labs/flux-schnell",generation_mode:"image",license_url:"https://example.test/license"}]} onAction={vi.fn()}/>);
+  expect(screen.getByText("AI image · black-forest-labs/flux-schnell")).toBeInTheDocument();
+  expect(screen.queryByRole("link",{name:/Licence/})).not.toBeInTheDocument();
+});
+
 test("job identifies subtle effects and shows cutaway source and licence",()=>{
   render(<JobView job={{...base,options:{...base.options,effects_mode:"subtle"}}} sources={[{
     scene_index:1,provider:"pexels",video_id:"1",page_url:"",author:"Main author",keyword:"ocean",
@@ -451,4 +468,35 @@ test("an example topic fills the topic box and matching duration",async()=>{
   await waitFor(()=>expect(request).toHaveBeenCalled());
   const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
   expect(payload.topic).toMatch(/^পিঁপড়া/);expect(payload.duration).toBe(15);
+});
+
+test("footage rows label videos, photos and text cards",()=>{
+  render(<JobView job={base} sources={[
+    {scene_index:1,kind:"video",provider:"pexels",video_id:"1",page_url:"https://www.pexels.com/video/1/",author:"Video author",keyword:"ocean",license_url:"https://www.pexels.com/license/"},
+    {scene_index:2,kind:"photo",provider:"pixabay",video_id:"2",page_url:"https://pixabay.com/photos/2/",author:"Photo author",keyword:"mango",license_url:"https://pixabay.com/service/license-summary/"},
+    {scene_index:3,kind:"card",provider:"generated",video_id:"",page_url:"",author:"",keyword:"rare thing"},
+  ]} onAction={vi.fn()}/>);
+  const rows=screen.getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("pexels");
+  expect(rows[0].querySelectorAll("a")).toHaveLength(2);
+  expect(rows[1]).toHaveTextContent("pixabay · Photo");
+  expect(rows[1].querySelector("a.licence-link")).toHaveAttribute("href","https://pixabay.com/service/license-summary/");
+  expect(rows[2]).toHaveTextContent("Text card · no footage found");
+  expect(rows[2].querySelectorAll("a")).toHaveLength(0);
+});
+
+test("AI generation defaults off, and an unconfigured provider is flagged without blocking creation",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  const generation={modes:["off","image","video"] as ("off"|"image"|"video")[],default:"off" as const,configured:false,image_model:"black-forest-labs/flux-schnell",video_model:"google/veo-3.1-fast",max_scenes:3};
+  render(<NewVideoForm options={{...options,visual_generation:generation}} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByText(/Up to 3 scenes can be generated per video/)).toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Rare coral reef"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).visual_generation_mode ?? "off").toBe("off");
+  fireEvent.change(screen.getByLabelText("Unmatched scene visuals"),{target:{value:"image"}});
+  expect(screen.getByRole("status")).toHaveTextContent(/not configured|text-card fallback/i);
+  expect(screen.getByRole("button",{name:"Create video"})).toBeEnabled();
 });

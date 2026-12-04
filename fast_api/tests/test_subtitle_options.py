@@ -189,6 +189,7 @@ def test_burn_disabled_keeps_captions_out_of_video_and_writes_srt(monkeypatch, t
     ws = Workspace.create(tmp_path / "temp", "topic")
     script = {"title": "My Video", "scenes": [{}]}
     write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [2])
     ws.voiceover.write_bytes(b"voice")
     ws.subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n")

@@ -121,7 +121,7 @@ def test_preflight_collects_all_problems(monkeypatch):
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: False)
     monkeypatch.setattr(cli, "ffprobe_available", lambda: False)
     with pytest.raises(RuntimeError) as error:
-        cli.preflight(Settings())
+        cli.preflight(Settings(fallback_cards=False))
     message = str(error.value)
     assert all(word in message for word in ("DEEPSEEK_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY",
                                             "UNSPLASH_ACCESS_KEY", "FFmpeg", "ffprobe"))
@@ -146,7 +146,7 @@ def test_preflight_accepts_unsplash_as_the_only_stock_provider(monkeypatch):
 def ready_workspace(root):
     ws = Workspace.create(root / "assets/temp", "topic")
     write_json(ws.script, {"title":"Test", "scenes":[{"narration":"One", "visual_keyword":"ocean"}]})
-    write_json(ws.sources, [{}])
+    write_json(ws.sources, [{"scene_index": 1}])
     write_json(ws.durations, [1])
     for path in (ws.clip(1), ws.audio(1), ws.voiceover, ws.subtitles):
         path.touch()
@@ -243,6 +243,7 @@ def test_preflight_without_voiceover_skips_tts_and_subtitle_requirements(monkeyp
         tts_provider="elevenlabs",
         voiceover_enabled=False,
         subtitles_enabled=True,
+        fallback_cards=False,
     )
 
     assert settings.subtitles_enabled is False
@@ -253,7 +254,7 @@ def test_preflight_without_voiceover_still_requires_general_dependencies(monkeyp
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: False)
     monkeypatch.setattr(cli, "ffprobe_available", lambda: False)
     with pytest.raises(RuntimeError) as error:
-        cli.preflight(Settings(voiceover_enabled=False))
+        cli.preflight(Settings(voiceover_enabled=False, fallback_cards=False))
 
     message = str(error.value)
     assert all(
@@ -293,7 +294,7 @@ def test_non_narrated_pipeline_skips_speech_stages_and_generates_timing(monkeypa
     stages["render"].side_effect = render
     monkeypatch.setattr(cli, "preflight", lambda *args: None)
     caplog.set_level("INFO")
-    settings = Settings(target_duration=10, frame_rate=25, voiceover_enabled=False)
+    settings = Settings(target_duration=10, frame_rate=25, voiceover_enabled=False, fallback_cards=False)
 
     assert cli.run_pipeline("topic", settings, ws, tmp_path, stages=stages) == 0
 
@@ -472,7 +473,7 @@ def test_documented_audio_modes_parse_with_synthetic_local_music(monkeypatch, tm
     music_settings = Settings.load(
         tmp_path / "missing.env",
         cli.settings_overrides(music_args),
-        {"DEEPSEEK_API_KEY": "fake", "PEXELS_API_KEY": "fake"},
+        {"DEEPSEEK_API_KEY": "fake", "PEXELS_API_KEY": "fake", "FALLBACK_CARDS": "false"},
     )
     silent_args = cli.parser().parse_args([
         "A short forest scene", "--duration", "10", "--no-voiceover", "--no-bgm"
@@ -480,7 +481,7 @@ def test_documented_audio_modes_parse_with_synthetic_local_music(monkeypatch, tm
     silent_settings = Settings.load(
         tmp_path / "missing.env",
         cli.settings_overrides(silent_args),
-        {"DEEPSEEK_API_KEY": "fake", "PEXELS_API_KEY": "fake"},
+        {"DEEPSEEK_API_KEY": "fake", "PEXELS_API_KEY": "fake", "FALLBACK_CARDS": "false"},
     )
 
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
@@ -503,3 +504,13 @@ def test_frame_fit_flag_overrides_environment():
     assert Settings.load(None, cli.settings_overrides(args), {"FRAME_FIT": "blur"}).frame_fit == "crop"
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["topic", "--frame-fit", "stretch"])
+
+
+def test_text_cards_require_libass_even_without_captions(monkeypatch):
+    for name in ("ffmpeg_available", "ffprobe_available"):
+        monkeypatch.setattr(cli, name, lambda: True)
+    monkeypatch.setattr(cli, "has_subtitles_filter", lambda: False)
+    keys = dict(deepseek_api_key="fake", pexels_api_key="fake", subtitles_enabled=False)
+    with pytest.raises(RuntimeError, match="libass"):
+        cli.preflight(Settings(**keys, fallback_cards=True))
+    cli.preflight(Settings(**keys, fallback_cards=False))

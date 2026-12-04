@@ -28,7 +28,7 @@ def test_explicit_media_options_override_environment(music, captions):
 def prepared(tmp_path, settings):
     ws = Workspace.create(tmp_path/"assets/temp", "dependency")
     write_json(ws.script, {"title":"Dependency","scenes":[{"narration":"Hello","visual_keyword":"ocean"}]})
-    write_json(ws.sources, [{}])
+    write_json(ws.sources, [{"scene_index": 1}])
     write_json(ws.durations, [2])
     for path in (ws.clip(1), ws.audio(1), ws.voiceover):
         atomic_write(path, b"previous media")

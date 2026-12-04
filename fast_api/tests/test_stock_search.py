@@ -165,7 +165,7 @@ def test_mode_change_invalidates_broll_and_settings_are_explicit(tmp_path):
     ws = Workspace.create(tmp_path,"scene")
     script = {"scenes":[{"narration":"ocean","visual_keyword":"ocean"}]}
     write_json(ws.script,script)
-    write_json(ws.sources,[{}]); ws.clip(1).touch()
+    write_json(ws.sources,[{"scene_index":1,"file":"clips/scene_01.mp4"}]); ws.clip(1).touch()
     before = Settings()
     write_json(ws.path("broll_inputs.json"),search.broll_inputs(script,before))
     assert ws.done("broll",tmp_path,render_fingerprint(before))

@@ -27,14 +27,14 @@
 
 ## 6. API and web
 
-- [ ] 6.1 Add the optional caption fields to `CreateJob` and pass present fields from `runner.command_for` on every attempt; verify API tests for valid values, `422` on invalid values, and runner tests that default and legacy jobs produce the current command.
-- [ ] 6.2 Add `GET /api/jobs/{id}/subtitles` and the `captions` block in `/api/options`; verify API tests for download headers, `404` with no SRT, `404` for an unknown job, and the options contents.
-- [ ] 6.3 Replace the form's subtitles select with the Subtitles section (conditional controls, highlight colour only for highlight, only non-default fields sent), add the poster caption preview, and add Download SRT plus a settings line on job detail; verify component tests for each `web-ui` scenario and `npm run build`.
+- [x] 6.1 Add the optional caption fields to `CreateJob` and pass present fields from `runner.command_for` on every attempt; verify API tests for valid values, `422` on invalid values, and runner tests that default and legacy jobs produce the current command.
+- [x] 6.2 Add `GET /api/jobs/{id}/subtitles` and the `captions` block in `/api/options`; verify API tests for download headers, `404` with no SRT, `404` for an unknown job, and the options contents.
+- [x] 6.3 Replace the form's subtitles select with the Subtitles section (conditional controls, highlight colour only for highlight, only non-default fields sent), add the poster caption preview, and add Download SRT plus a settings line on job detail; verify component tests for each `web-ui` scenario and `npm run build`.
 
 ## 7. Documentation and verification
 
-- [ ] 7.1 Document the caption options, their `.env` keys and CLI flags, the SRT file, and the fallback for old workspaces in `README.md`; verify the documented commands run as written.
-- [ ] 7.2 Run the full backend `pytest` and frontend `npm test`, `npm run lint`, `npm run build`; verify all pass.
+- [x] 7.1 Document the caption options, their `.env` keys and CLI flags, the SRT file, and the fallback for old workspaces in `README.md`; verify the documented commands run as written.
+- [x] 7.2 Run the full backend `pytest` and frontend `npm test`, `npm run lint`, `npm run build`; verify all pass.
 - [ ] 7.3 Render three short real videos (landscape outline bottom, vertical highlight middle large, landscape box top with file-only delivery) and check readability, highlight timing and the SRT import into a player (human review).
 - [x] 7.4 Run `openspec validate add-subtitle-options --strict`; verify it passes.
 

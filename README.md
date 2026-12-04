@@ -5,7 +5,9 @@ music ducking and burned-in captions. It uses DeepSeek for scripts, Pexels with
 Pixabay fallback for footage, Edge TTS for narration, local Whisper for captions,
 and FFmpeg for editing. Videos remain local; this tool does not upload or publish.
 When no matching video is available, the pipeline can use licensed stock photos with
-slow motion or a generated text card instead of repeating unrelated footage.
+slow motion or a generated text card instead of repeating unrelated footage. The studio can
+also opt into Replicate image/video generation for scenes without a usable stock visual; provider
+configuration and usage limits are documented in [fast_api/README.md](fast_api/README.md).
 
 ## Project layout
 

@@ -341,6 +341,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
             "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
             "stock_min_short_side":settings.stock_min_short_side,
+            "visual_generation_mode":body.visual_generation_mode or "off",
             "resolution":body.resolution, "frame_rate":body.frame_rate,
             "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
             **caption_options,
@@ -391,13 +392,15 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             return []
         from pipeline.stock_search import public_ranking
         from pipeline.effects import public_cutaway
-        fields = {"scene_index","provider","video_id","page_url","author","keyword","file","license_url","kind"}
+        fields = {"scene_index","provider","video_id","page_url","author","keyword","file","license_url","kind","model","generation_mode"}
         saved = read_json(path)
         result = []
         for item in saved if isinstance(saved,list) else []:
             if not isinstance(item,dict):
                 continue
             source = {key:value for key,value in item.items() if key in fields}
+            # Records written before visual fallbacks have no kind; they are videos.
+            source.setdefault("kind", "video")
             ranking = public_ranking(item.get("ranking"))
             if ranking is not None:
                 source["ranking"] = ranking

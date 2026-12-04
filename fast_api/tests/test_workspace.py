@@ -54,7 +54,7 @@ def test_atomic_write_and_done_checks(tmp_path):
     assert ws.done("script")
     assert not ws.done("broll")
 
-    write_json(ws.sources, [{"scene": 1}, {"scene": 2}])
+    write_json(ws.sources, [{"scene_index": 1}, {"scene_index": 2}])
     ws.clip(1).write_bytes(b"mp4")
     assert not ws.done("broll")
     ws.clip(2).write_bytes(b"mp4")

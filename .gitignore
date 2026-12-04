@@ -50,3 +50,8 @@ desktop.ini
 .idea/
 *.swp
 *~
+
+# Isolated Playwright runs (web/playwright.codex.config.ts)
+.playwright-data/
+.playwright-test.db
+web/.next-playwright/

@@ -151,6 +151,8 @@ class JobSourceRecord(Base):
     file: Mapped[str | None] = mapped_column(String(255))
     license_url: Mapped[str | None] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="video")
+    model: Mapped[str | None] = mapped_column(String(255))
+    generation_mode: Mapped[str | None] = mapped_column(String(16))
 
 
 def resolve_database_url(project_root: Path | str | None = None) -> URL:

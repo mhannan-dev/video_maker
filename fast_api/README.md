@@ -106,6 +106,15 @@ use `CARD_BACKGROUND=#1F2433` and `CARD_TEXT_COLOR=#FFFFFF`; both colours must u
 subtitle filter and the selected language font. Each source row reports video, photo or text card;
 card rows have no external source or licence link.
 
+AI scene generation is a separate opt-in fallback. Set `REPLICATE_API_TOKEN` on the server and
+choose `image` or `video` in the studio's “Unmatched scene visuals” control. Stock video and photo
+search still runs first; Replicate is called only when those tiers have no unused match. Defaults
+are `black-forest-labs/flux-schnell` for images and `google/veo-3.1-fast` for silent video; override
+them with `REPLICATE_IMAGE_MODEL` and `REPLICATE_VIDEO_MODEL`. `VISUAL_GENERATION_MODE=off` keeps
+CLI jobs stock-only by default. At most `AI_MAX_SCENES=3` scenes are generated per job (set 0 to
+disable generation). Replicate usage may incur provider charges. Outputs are copied into the local
+job workspace immediately, and generation failures use the normal text-card fallback.
+
 ## Intelligent stock video search
 
 Choose **Intelligent search** in the studio, or pass `--stock-search-mode intelligent` to the CLI.

@@ -137,6 +137,8 @@ def test_unsplash_is_the_last_resort_after_both_video_providers(monkeypatch, pix
     pixabay = (Mock(side_effect=pixabay_result) if isinstance(pixabay_result, Exception)
                else Mock(return_value=pixabay_result))
     monkeypatch.setattr(broll, "search_pixabay", pixabay)
+    monkeypatch.setattr(broll, "search_pexels_photos", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_pixabay_photos", Mock(return_value=[]))
     unsplash = Mock(return_value=[clip(9, "unsplash")])
     monkeypatch.setattr(broll, "search_unsplash", unsplash)
 
@@ -163,19 +165,22 @@ def test_available_pixabay_video_prevents_unsplash_search(monkeypatch):
 def test_missing_unsplash_key_is_skipped(monkeypatch):
     monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[]))
     monkeypatch.setattr(broll, "search_pixabay", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_pexels_photos", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_pixabay_photos", Mock(return_value=[]))
     unsplash = Mock()
     monkeypatch.setattr(broll, "search_unsplash", unsplash)
 
     with pytest.raises(RuntimeError, match="scene 1"):
         broll.source_scene({"visual_keyword": "quantum foam"}, 1,
-            Settings(pexels_api_key="p", pixabay_api_key="q"), set())
+            Settings(pexels_api_key="p", pixabay_api_key="q", fallback_cards=False), set())
     unsplash.assert_not_called()
 
 
 def test_keyword_fallback_and_failure(monkeypatch):
     search = Mock(side_effect=lambda word, *_: [clip(1)] if word == "ancient" else [])
     monkeypatch.setattr(broll, "search_pexels", search)
-    settings = Settings(pexels_api_key="p")
+    monkeypatch.setattr(broll, "search_pexels_photos", Mock(return_value=[]))
+    settings = Settings(pexels_api_key="p", fallback_photos=False, fallback_cards=False)
     assert broll.source_scene({"visual_keyword":"ancient roman aqueduct engineering"}, 1, settings, set()).video_id == "1"
     assert [c.args[0] for c in search.call_args_list] == ["ancient roman aqueduct engineering", "ancient"]
     search.side_effect = None
@@ -191,7 +196,8 @@ def test_duplicate_avoidance_and_last_resort(monkeypatch):
     scene = {"visual_keyword":"ocean waves"}
     assert broll.source_scene(scene, 2, settings, {("pexels", "1")}).video_id == "2"
     search.return_value = [clip(1)]
-    assert broll.source_scene(scene, 2, settings, {("pexels", "1")}).video_id == "1"
+    visual = broll.source_scene(scene, 2, settings, {("pexels", "1")})
+    assert visual.kind == "card" and visual.provider == "generated"
 
 
 def test_five_clips_source_log_and_unconfigured_primary(monkeypatch, tmp_path):
@@ -210,8 +216,13 @@ def test_five_clips_source_log_and_unconfigured_primary(monkeypatch, tmp_path):
 def test_no_keys(monkeypatch, tmp_path):
     search = Mock()
     monkeypatch.setattr(broll, "search_pexels", search)
+    workspace = Workspace.create(tmp_path, "x")
+    records = broll.source_broll({"scenes":[{"visual_keyword":"rare bird", "narration":"A rare bird."}]},
+                                 Settings(), workspace)
+    assert records[0]["kind"] == "card" and records[0]["provider"] == "generated"
     with pytest.raises(ValueError, match="PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY"):
-        broll.source_broll({"scenes":[]}, Settings(), Workspace.create(tmp_path, "x"))
+        broll.source_broll({"scenes":[{"visual_keyword":"rare bird"}]},
+            Settings(fallback_cards=False), Workspace.create(tmp_path, "without-cards"))
     search.assert_not_called()
 
 
@@ -220,7 +231,8 @@ def test_failed_rebuild_invalidates_old_source_manifest(monkeypatch, tmp_path):
     ws.sources.write_text("[]")
     monkeypatch.setattr(broll, "source_scene", Mock(side_effect=RuntimeError("failed")))
     with pytest.raises(RuntimeError):
-        broll.source_broll({"scenes":[{"visual_keyword":"ocean"}]}, Settings(pexels_api_key="fake"), ws)
+        broll.source_broll({"scenes":[{"visual_keyword":"ocean"}]},
+                           Settings(pexels_api_key="fake", fallback_cards=False), ws)
     assert not ws.sources.exists()
 
 
@@ -303,6 +315,106 @@ def test_unsplash_download_trigger_uses_header_and_logs_redacted_errors(monkeypa
     assert "[REDACTED]" in caplog.text
 
 
+@pytest.mark.parametrize("mode,kind", [("image", "photo"), ("video", "video")])
+def test_ai_generation_is_opt_in_and_records_local_media(monkeypatch, tmp_path, mode, kind):
+    from pipeline import replicate
+    from pipeline.workspace import Workspace
+
+    settings = Settings(visual_generation_mode=mode, replicate_api_token="test-token",
+                        fallback_cards=True, ai_max_scenes=1)
+    workspace = Workspace.create(tmp_path / "temp", "generated scenes")
+    calls = []
+
+    def prediction(token, model, inputs, timeout):
+        calls.append((model, inputs))
+        return "https://replicate.delivery/test/output", "prediction123"
+
+    def download(url, target, media_kind):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"generated-media")
+
+    monkeypatch.setattr(replicate, "prediction_output", prediction)
+    monkeypatch.setattr(replicate, "download_output", download)
+    monkeypatch.setattr(broll, "probe", lambda path: {"streams":[{"codec_type":"video","width":1280,"height":720}]})
+    records = broll.source_broll({"scenes":[{"visual_keyword":"rare coral reef",
+        "description":"Colorful coral fish swim through a quiet reef.", "narration":"The reef is full of life."}]},
+        settings, workspace)
+
+    assert len(calls) == 1
+    assert calls[0][1]["aspect_ratio"] == "16:9"
+    assert "rare coral reef" in calls[0][1]["prompt"]
+    assert "Colorful coral fish" in calls[0][1]["prompt"]
+    assert calls[0][1].get("generate_audio", False) is False
+    record = records[0]
+    assert record["kind"] == kind
+    assert record["provider"] == "replicate"
+    assert record["model"] == calls[0][0]
+    assert record["generation_mode"] == mode
+    assert Path(workspace.root / record["file"]).is_file()
+    assert "license_url" not in record
+
+
+def test_ai_generation_limit_and_failure_use_text_cards(monkeypatch, tmp_path):
+    from pipeline import replicate
+    from pipeline.workspace import Workspace
+
+    settings = Settings(visual_generation_mode="image", replicate_api_token="test-token",
+                        fallback_cards=True, ai_max_scenes=1)
+    workspace = Workspace.create(tmp_path / "temp", "limited generation")
+    calls = []
+    monkeypatch.setattr(replicate, "prediction_output", lambda *args: calls.append(args) or
+                        ("https://replicate.delivery/test/output", "prediction123"))
+    monkeypatch.setattr(replicate, "download_output", lambda url, target, kind:
+                        (target.parent.mkdir(parents=True, exist_ok=True), target.write_bytes(b"image")))
+    records = broll.source_broll({"scenes":[{"visual_keyword":"rare reef"},
+        {"visual_keyword":"rare mountain"}]}, settings, workspace)
+    assert len(calls) == 1
+    assert [record["kind"] for record in records] == ["photo", "card"]
+
+    monkeypatch.setattr(replicate, "prediction_output", lambda *args: (_ for _ in ()).throw(
+        replicate.ReplicateError("provider failed safely")))
+    failed = Workspace.create(tmp_path / "temp", "failed generation")
+    settings = Settings(visual_generation_mode="image", replicate_api_token="test-token", fallback_cards=True)
+    records = broll.source_broll({"scenes":[{"visual_keyword":"rare subject"}]}, settings, failed)
+    assert records[0]["kind"] == "card"
+
+
+def test_ai_mode_never_skips_available_stock_and_missing_token_uses_card(monkeypatch, tmp_path, caplog):
+    from pipeline import replicate
+    from pipeline.workspace import Workspace
+
+    stock = clip("stock-first")
+    monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[stock]))
+    monkeypatch.setattr(broll, "download_visual", lambda *_: None)
+    generation = Mock(side_effect=AssertionError("stock result should prevent generation"))
+    monkeypatch.setattr(replicate, "prediction_output", generation)
+    settings = Settings(pexels_api_key="test", visual_generation_mode="image",
+                        replicate_api_token="test-token", fallback_cards=True)
+    workspace = Workspace.create(tmp_path / "temp", "stock first")
+    records = broll.source_broll({"scenes":[{"visual_keyword":"ocean waves"}]}, settings, workspace)
+    assert records[0]["provider"] == "pexels"
+    generation.assert_not_called()
+
+    settings = Settings(visual_generation_mode="image", fallback_cards=True)
+    workspace = Workspace.create(tmp_path / "temp", "missing replicate")
+    records = broll.source_broll({"scenes":[{"visual_keyword":"rare ocean"}]}, settings, workspace)
+    assert records[0]["kind"] == "card"
+    assert "REPLICATE_API_TOKEN is not configured" in caplog.text
+
+
+def test_ai_generation_mode_off_never_calls_replicate(monkeypatch, tmp_path):
+    from pipeline import replicate
+    from pipeline.workspace import Workspace
+
+    prediction = Mock(side_effect=AssertionError("mode off must not call Replicate"))
+    monkeypatch.setattr(replicate, "prediction_output", prediction)
+    workspace = Workspace.create(tmp_path, "generation off")
+    records = broll.source_broll({"scenes":[{"visual_keyword":"rare subject"}]},
+                                 Settings(replicate_api_token="token", fallback_cards=True), workspace)
+    assert records[0]["kind"] == "card"
+    prediction.assert_not_called()
+
+
 def unsplash_photo(identifier):
     return broll.Clip("unsplash", identifier, f"https://unsplash.com/photos/{identifier}",
         "Photographer", "ocean waves", f"https://images.example/{identifier}.jpg?ixid=PRIVATE",
@@ -358,3 +470,21 @@ def test_stream_download_retry_and_atomic_failure(monkeypatch, tmp_path):
         broll.download("https://example.com/clip", path)
     assert path.read_bytes() == b"abcdef"
     assert not list(tmp_path.glob("*.tmp*"))
+
+
+def test_failed_ai_attempts_count_toward_the_scene_cap(monkeypatch, tmp_path):
+    """A failed prediction can still be billed, so the cap bounds attempts, not successes."""
+    from pipeline import replicate
+    from pipeline.workspace import Workspace
+
+    calls = []
+    def failing(*args):
+        calls.append(args)
+        raise replicate.ReplicateError("provider failed safely")
+    monkeypatch.setattr(replicate, "prediction_output", failing)
+    settings = Settings(visual_generation_mode="video", replicate_api_token="test-token",
+                        fallback_cards=True, ai_max_scenes=2)
+    records = broll.source_broll({"scenes": [{"visual_keyword": f"rare {n}"} for n in range(4)]},
+                                 settings, Workspace.create(tmp_path / "temp", "capped"))
+    assert len(calls) == 2
+    assert [record["kind"] for record in records] == ["card"] * 4

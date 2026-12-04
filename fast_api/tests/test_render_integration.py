@@ -18,6 +18,7 @@ def test_real_audio_modes(tmp_path, narration, music):
     ws = Workspace.create(tmp_path / "temp", "audio-modes")
     script = {"title": "Audio modes", "scenes": [{}, {}, {}]}
     write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     settings = Settings(target_duration=2, frame_rate=25, output_resolution="720p",
                         voiceover_enabled=narration, subtitles_enabled=False,
                         bgm_disabled=not music)
@@ -65,6 +66,7 @@ def test_real_render_both_formats_and_resolutions(tmp_path, format, quality, res
     ws = Workspace.create(tmp_path / "temp", "test")
     script = {"title":"Integration Test", "scenes":[{},{}]}
     write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [1.0, 1.0])
     # Half-second inputs must loop to fill each one-second scene.
     for index in (1, 2):
@@ -93,6 +95,7 @@ def test_real_render_conforms_mixed_source_rates(tmp_path, rate):
     ws = Workspace.create(tmp_path / "temp", "fps")
     script = {"title":"Frame Rate Test", "scenes":[{},{}]}
     write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [1.0, 1.0])
     # Scene clips at two different source rates, neither equal to the target.
     for index, source_rate in ((1, 25), (2, 60)):
@@ -168,6 +171,7 @@ def test_render_writes_a_quality_report(tmp_path):
     ws = Workspace.create(tmp_path / "temp", "qa-report")
     script = {"title": "QA report", "scenes": [{}, {}]}
     write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     settings = Settings(target_duration=4, frame_rate=25, output_resolution="720p", voiceover_enabled=False,
                         subtitles_enabled=False, bgm_disabled=True, frame_fit="crop")
     for index in (1, 2):
@@ -182,3 +186,64 @@ def test_render_writes_a_quality_report(tmp_path):
     assert {check["id"] for check in report["checks"]} >= {"duration", "black_frames", "frozen_frames", "held_scene"}
     assert next(c for c in report["checks"] if c["id"] == "duration")["ok"]
     assert not any(c["id"] == "frozen_frames" and not c["ok"] for c in report["checks"])
+
+
+def _frame_bytes(path, at, size):
+    import subprocess
+    return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(at), "-i", str(path), "-frames:v", "1",
+                           "-s", size, "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                          capture_output=True, check=True).stdout
+
+
+def test_real_render_mixes_video_photo_and_bangla_card(tmp_path):
+    """A vertical 720p job: one video scene, one landscape photo and one Bangla text card."""
+    import hashlib
+    from pathlib import Path
+    from pipeline import render as render_module
+    if not (ffmpeg_available() and ffprobe_available() and has_subtitles_filter()):
+        pytest.skip("FFmpeg + ffprobe with libass required")
+    fonts = Path(__file__).resolve().parents[2] / "assets/fonts"
+    if not (fonts / "NotoSansBengali-Regular.ttf").is_file():
+        pytest.skip("Bangla font required")
+    ws = Workspace.create(tmp_path / "temp", "mixed-visuals")
+    script = {"title": "Mixed", "scenes": [
+        {"narration": "Video scene.", "visual_keyword": "a"},
+        {"narration": "Photo scene.", "visual_keyword": "b"},
+        {"narration": "কেমিক্যাল দেওয়া আম চেনার সবচেয়ে সহজ উপায় হলো রং আর গন্ধ খেয়াল করা।", "visual_keyword": "c"}]}
+    write_json(ws.script, script)
+    run_ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-t", "2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(ws.clip(1))])
+    run_ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=1600x900", "-frames:v", "1", str(ws.photo(2))])
+    write_json(ws.sources, [
+        {"scene_index": 1, "kind": "video", "provider": "pexels", "video_id": "1", "file": "clips/scene_01.mp4"},
+        {"scene_index": 2, "kind": "photo", "provider": "pexels", "video_id": "2", "file": "clips/scene_02.jpg"},
+        {"scene_index": 3, "kind": "card", "provider": "generated"}])
+    write_json(ws.durations, [1.5, 2.0, 2.0])
+    settings = Settings(video_format="vertical", output_resolution="720p", frame_rate=25,
+                        voiceover_enabled=False, subtitles_enabled=False, bgm_disabled=True,
+                        sub_font="Noto Sans Bengali", target_duration=5.5)
+    calls = []
+    original = render_module.run_ffmpeg
+    def recording(args, cwd):
+        calls.append(list(map(str, args)))
+        return original(args, cwd=cwd)
+    render_module.run_ffmpeg = recording
+    try:
+        output = render_video(script, settings, ws, tmp_path / "out", tmp_path / "bgm", fonts)
+    finally:
+        render_module.run_ffmpeg = original
+    for index, expected in ((1, 1.5), (2, 2.0), (3, 2.0)):
+        scene = ws.path(f"render/scene_{index:02d}.mp4")
+        stream = probe(scene)["streams"][0]
+        assert (stream["width"], stream["height"]) == (720, 1280)
+        assert stream["r_frame_rate"] == "25/1"
+        assert probe_duration(scene) == pytest.approx(expected, abs=0.08)
+    stream = probe(output)["streams"][0]
+    assert (stream["width"], stream["height"]) == (720, 1280)
+    assert probe_duration(output) == pytest.approx(5.5, abs=0.1)
+    photo = ws.path("render/scene_02.mp4")
+    first, last = _frame_bytes(photo, 0, "72x128"), _frame_bytes(photo, 1.9, "72x128")
+    assert hashlib.sha256(first).digest() != hashlib.sha256(last).digest(), "the photo must move"
+    card = _frame_bytes(ws.path("render/scene_03.mp4"), 1.5, "180x320")
+    assert len(set(card)) > 1, "the card must show text, not only its background"
+    assert any(call[call.index("-c") + 1] == "copy" for call in calls if "concat" in call)

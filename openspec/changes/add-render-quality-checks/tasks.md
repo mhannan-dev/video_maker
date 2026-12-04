@@ -14,16 +14,16 @@
 
 ## 3. Fill clips during B-roll
 
-- [ ] 3.1 Probe each downloaded main clip; when it is short for the estimated scene length (×1.25 margin), download one unused fill clip as `clips/fill_NN.mp4` and record `fill` provenance (standard and intelligent modes); failures log and continue; tests with mocked providers/probe: short clip gets a fill, long clip does not, fill never reuses a used clip, fill download failure still succeeds; verify `pytest tests/test_broll.py tests/test_stock_search.py` passes
-- [ ] 3.2 `Workspace.done("broll")` fails when a recorded fill file is missing; legacy records without `fill` stay done; verify `pytest tests/test_workspace.py` passes
-- [ ] 3.3 Expose `fill` in `/api/jobs/{id}/sources` (file fallback and DB path) through the same whitelist as cutaways; the studio sources table shows a "Fill clip" credit row; verify `pytest tests/api` and `npm test` pass
+- [x] 3.1 Probe each downloaded main clip; when it is short for the estimated scene length (×1.25 margin), download one unused fill clip as `clips/fill_NN.mp4` and record `fill` provenance (standard and intelligent modes); failures log and continue; tests with mocked providers/probe: short clip gets a fill, long clip does not, fill never reuses a used clip, fill download failure still succeeds; verify `pytest tests/test_broll.py tests/test_stock_search.py` passes
+- [x] 3.2 `Workspace.done("broll")` fails when a recorded fill file is missing; legacy records without `fill` stay done; verify `pytest tests/test_workspace.py` passes
+- [x] 3.3 Expose `fill` in `/api/jobs/{id}/sources` (file fallback and DB path) through the same whitelist as cutaways; the studio sources table shows a "Fill clip" credit row; verify `pytest tests/api` and `npm test` pass
 
 ## 4. Quality report
 
 - [x] 4.1 Implement `pipeline/qa.py`: one analysis pass, regex parsers for blackdetect/freezedetect/silencedetect/ebur128, length check, caption checks, held-scene checks, planned-hold freeze suppression, report schema v1, `unavailable` on any exception; unit tests with recorded stderr samples for each check and for the exception path; verify `pytest tests/test_qa.py` passes
-- [ ] 4.2 Call QA from `render_video` after the output is written; QA errors never fail the step; integration test (skipped without FFmpeg) on a rendered sample writes a valid `qa.json`; verify `pytest tests/test_render_integration.py` passes
-- [ ] 4.3 Add `GET /api/jobs/{job_id}/qa` (whitelist, `200`/`404`/`401`, tenant check); tests: report returned, missing report 404 with "Quality report not available", other workspace 404, non-succeeded job 404, extra keys and string details stripped; verify `pytest tests/api` passes
-- [ ] 4.4 Fake pipeline (`tests/fixtures/fake_pipeline.py`) writes a sample `qa.json` with one warning so the studio and e2e tests have data; verify `pytest tests/api` passes
+- [x] 4.2 Call QA from `render_video` after the output is written; QA errors never fail the step; integration test (skipped without FFmpeg) on a rendered sample writes a valid `qa.json`; verify `pytest tests/test_render_integration.py` passes
+- [x] 4.3 Add `GET /api/jobs/{job_id}/qa` (whitelist, `200`/`404`/`401`, tenant check); tests: report returned, missing report 404 with "Quality report not available", other workspace 404, non-succeeded job 404, extra keys and string details stripped; verify `pytest tests/api` passes
+- [x] 4.4 Fake pipeline (`tests/fixtures/fake_pipeline.py`) writes a sample `qa.json` with one warning so the studio and e2e tests have data; verify `pytest tests/api` passes
 
 ## 5. Studio
 
@@ -34,4 +34,4 @@
 
 - [x] 6.1 Document `FRAME_FIT`, fill behaviour and the quality report (checks, thresholds, warnings only) in `fast_api/README.md` and the root README settings table; verify the documented keys match `.env.example`
 - [ ] 6.2 Human review: render three real jobs (one vertical with landscape footage, one with a very short clip, one silent), watch them, and confirm no visible loop, acceptable blur-fill look, and that QA warnings match what is seen and heard; record the findings and any threshold changes
-- [ ] 6.3 Run full `pytest`, `npm test`, `npm run lint`, `npm run build` and `openspec validate add-render-quality-checks --strict`; verify all pass
+- [x] 6.3 Run full `pytest`, `npm test`, `npm run lint`, `npm run build` and `openspec validate add-render-quality-checks --strict`; verify all pass

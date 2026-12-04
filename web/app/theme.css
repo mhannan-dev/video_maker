@@ -343,3 +343,11 @@ h3 { color: var(--ink); }
   .topbar-actions { gap: 8px; }
   .theme-switch button { padding: 4px 7px; }
 }
+
+/* Sidebar player: follow the active theme's surfaces. */
+:root[data-theme="dark"] .sidebar-player { background: var(--surface, #1d1d29); border-color: rgb(255 255 255 / 0.08); box-shadow: none; }
+:root[data-theme="dark"] .sidebar-player h3 { color: var(--ink, #e7e6f3); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sidebar-player { background: var(--surface, #1d1d29); border-color: rgb(255 255 255 / 0.08); box-shadow: none; }
+  :root:not([data-theme="light"]) .sidebar-player h3 { color: var(--ink, #e7e6f3); }
+}

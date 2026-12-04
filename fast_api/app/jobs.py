@@ -230,6 +230,8 @@ class JobStore:
                 "file":record.get("file"),
                 "license_url":record.get("license_url"),
                 "kind":record.get("kind", "video"),
+                "model":record.get("model"),
+                "generation_mode":record.get("generation_mode"),
             })
         if any(not isinstance(row["scene"], int) for row in rows):
             raise ValueError("Source records must include an integer scene index")
@@ -255,6 +257,8 @@ class JobStore:
             **({"file":record.file} if record.file is not None else {}),
             **({"license_url":record.license_url} if record.license_url is not None else {}),
             "kind":record.kind,
+            **({"model":record.model} if record.model is not None else {}),
+            **({"generation_mode":record.generation_mode} if record.generation_mode is not None else {}),
         } for record in records]
         try:
             manifest = read_json(self.workspace(job_id).sources)

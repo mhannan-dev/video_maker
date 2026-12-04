@@ -53,6 +53,11 @@ def broll_inputs(script, settings):
             "visual_fallbacks":{"photos":settings.fallback_photos,
                                 "cards":settings.fallback_cards,
                                 "keyword":settings.fallback_keyword if not settings.fallback_cards else None},
+            "ai_generation":{"mode":settings.visual_generation_mode,
+                             "configured":bool(settings.replicate_api_token),
+                             "image_model":settings.replicate_image_model,
+                             "video_model":settings.replicate_video_model,
+                             "max_scenes":settings.ai_max_scenes},
             **({"effects":"subtle"} if settings.effects_mode == "subtle" else {})}
 
 

@@ -19,7 +19,7 @@ def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
     output.parent.mkdir()
     stages = {step: Mock() for step in cli.STEPS}
     def broll():
-        write_json(ws.sources, [{}])
+        write_json(ws.sources, [{"scene_index": 1}])
         ws.clip(1).touch()
     def speech():
         ws.set_timing_mode("measured")

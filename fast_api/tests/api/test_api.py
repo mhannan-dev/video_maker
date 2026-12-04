@@ -87,6 +87,7 @@ def test_new_job_defaults_to_no_subtitles(client):
     job = response.json()
     assert job["options"]["voiceover_enabled"] is True
     assert job["options"]["subtitles_enabled"] is False
+    assert job["options"]["visual_generation_mode"] == "off"
     done = wait_job(client, job["id"], "succeeded")
     assert done["steps"]["subtitles"] == "skipped"
     assert all(state == "done" for step, state in done["steps"].items() if step != "subtitles"), done["steps"]
@@ -292,6 +293,39 @@ def test_create_read_sources_video_ranges_and_actions(client):
     assert client.post(prefix + "/cancel").status_code == 409
 
 
+def test_visual_generation_mode_and_source_metadata_are_persisted(client):
+    client.app.state.runner.enqueue = lambda job: None
+    created = client.post("/api/jobs", json={"topic":"Rare subject", "bgm":"none",
+                                             "visual_generation_mode":"video"})
+    assert created.status_code == 201
+    job = created.json()
+    assert job["options"]["visual_generation_mode"] == "video"
+    assert client.app.state.store.get(job["id"]).options["visual_generation_mode"] == "video"
+    command = client.app.state.runner.command_for(client.app.state.store.get(job["id"]))
+    assert command[command.index("--visual-generation-mode") + 1] == "video"
+    records = [{"scene_index":1, "provider":"replicate", "video_id":"prediction-1",
+                "page_url":"", "author":"", "keyword":"rare subject", "file":"clips/scene_01.mp4",
+                "kind":"video", "model":"google/veo-3.1-fast", "generation_mode":"video"}]
+    client.app.state.store.replace_sources(job["id"], records)
+    response = client.get(f"/api/jobs/{job['id']}/sources")
+    assert response.status_code == 200
+    assert response.json()[0]["model"] == "google/veo-3.1-fast"
+    assert response.json()[0]["generation_mode"] == "video"
+
+
+def test_visual_generation_options_report_readiness_without_credentials(client):
+    from pipeline.config import Settings
+
+    client.app.state.options.settings = lambda: Settings(replicate_api_token="do-not-return-this")
+    response = client.get("/api/options")
+    options = response.json()["visual_generation"]
+    assert options == {"modes":["off","image","video"], "default":"off", "configured":True,
+                       "image_model":"black-forest-labs/flux-schnell",
+                       "video_model":"google/veo-3.1-fast", "max_scenes":3}
+    assert "do-not-return-this" not in response.text
+    assert "replicate_api_token" not in response.text
+
+
 def test_sources_fall_back_to_workspace_file_before_database_copy(client):
     workspace_id = client.get("/api/auth/me").json()["workspace"]["id"]
     job = client.app.state.store.create(
@@ -304,7 +338,8 @@ def test_sources_fall_back_to_workspace_file_before_database_copy(client):
         json.dumps(records), encoding="utf-8"
     )
     response = client.get(f"/api/jobs/{job.id}/sources")
-    assert response.status_code == 200 and response.json() == records
+    # Records written before visual fallbacks are reported as videos.
+    assert response.status_code == 200 and response.json() == [{**records[0], "kind": "video"}]
 
 
 @pytest.mark.parametrize("suffix", ["", "/sources", "/video", "/cancel", "/resume"])
@@ -563,3 +598,25 @@ def test_fake_job_has_a_quality_report(client):
     report = client.get(f"/api/jobs/{job['id']}/qa").json()
     assert report["status"] == "warnings"
     assert [check["id"] for check in report["checks"] if not check["ok"]] == ["held_scene"]
+
+
+def test_sources_report_kind_for_cards_photos_and_older_jobs(client, monkeypatch):
+    monkeypatch.setenv("FAKE_SOURCE_KIND", "card")
+    card_job = client.post("/api/jobs", json={"topic": "Card scene"}).json()
+    wait_job(client, card_job["id"], "succeeded")
+    card = client.get(f"/api/jobs/{card_job['id']}/sources").json()
+    assert card == [{"scene_index": 1, "provider": "generated", "video_id": "", "page_url": "",
+                     "author": "", "keyword": "ocean waves", "kind": "card"}]
+    monkeypatch.delenv("FAKE_SOURCE_KIND")
+    store = client.app.state.store
+    job = client.post("/api/jobs", json={"topic": "Older job"}).json()
+    wait_job(client, job["id"], "succeeded")
+    old = dict(scene_index=1, provider="pexels", video_id="1", page_url="https://www.pexels.com/video/1/",
+               author="Creator", keyword="ocean", license_url="https://www.pexels.com/license/")
+    from pipeline.workspace import write_json
+    store.replace_sources(job["id"], [])
+    write_json(store.workspace(job["id"]).sources, [old])
+    assert client.get(f"/api/jobs/{job['id']}/sources").json()[0]["kind"] == "video"
+    photo = {**old, "scene_index": 2, "kind": "photo", "file": "clips/scene_02.jpg"}
+    store.replace_sources(job["id"], [old, photo])
+    assert [item["kind"] for item in client.get(f"/api/jobs/{job['id']}/sources").json()] == ["video", "photo"]

@@ -37,6 +37,7 @@ class CreateJob(BaseModel):
     bgm: str = Field(default="random", min_length=1, max_length=255)
     tts_provider: Literal["edge", "elevenlabs"] | None = None
     stock_search_mode: Literal["standard", "intelligent"] | None = None
+    visual_generation_mode: Literal["off", "image", "video"] | None = None
     effects_mode: Literal["off", "subtle"] | None = None
     frame_fit: Literal["auto", "crop", "blur"] | None = None
 

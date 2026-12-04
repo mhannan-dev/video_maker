@@ -29,13 +29,13 @@ Why: one query already exists and already polls while jobs are active. Adding a 
 
 Alternatives considered: a new `/api/jobs/latest` endpoint (unnecessary contract surface) and selecting inside the form from a jobs prop (couples the form to history data it otherwise does not need).
 
-### 2. Replace the poster in place
+### 2. Player above the poster
 
-When `latestJob` exists, the sidebar renders a `sidebar-player` card instead of `idea-poster`; the caption above and the workflow guide below remain. When it does not exist, the existing poster renders exactly as today.
+When `latestJob` exists, the sidebar renders a `sidebar-player` card above the inspiration poster; the poster and the workflow guide remain. When it does not exist, the sidebar renders exactly as before.
 
-Why: the poster and the player serve the same "preview" role, so stacking both would make the already-narrow sidebar too tall and dilute the new video. Replacing keeps the five-step guide visible.
+Why: the poster is also the live preview required by other specs. `add-video-canvases` requires the poster preview to reflect the selected canvas, and `add-subtitle-options` draws the caption preview on it. Replacing it would break both as soon as one video had finished, which the isolated Playwright run showed. Keeping both makes the sidebar taller; the player's frame is height-capped to limit that.
 
-Alternatives considered: adding the player above the poster (redundant), or moving the player into the global left navigation (the user chose the creation sidebar).
+Alternatives considered: replacing the poster (the original decision; it removed the canvas and caption preview), and showing the poster only while the creator edits (hidden state that is hard to predict).
 
 ### 3. Native player inside a styled card
 

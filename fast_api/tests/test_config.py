@@ -100,6 +100,25 @@ def test_defaults_and_resolution(tmp_path):
     assert settings.voiceover_enabled is True
     assert settings.video_format == "landscape"
     assert settings.resolution == (1920, 1080)
+    assert settings.visual_generation_mode == "off"
+    assert settings.replicate_image_model == "black-forest-labs/flux-schnell"
+    assert settings.replicate_video_model == "google/veo-3.1-fast"
+    assert settings.ai_max_scenes == 3
+
+
+def test_replicate_settings_override_and_validate():
+    settings = Settings.load(None, environ={"VISUAL_GENERATION_MODE": "image",
+        "REPLICATE_IMAGE_MODEL": "org/image-v2", "AI_MAX_SCENES": "5"})
+    assert (settings.visual_generation_mode, settings.replicate_image_model,
+            settings.ai_max_scenes) == ("image", "org/image-v2", 5)
+    with pytest.raises(ValueError, match="VISUAL_GENERATION_MODE"):
+        Settings(visual_generation_mode="audio")
+    with pytest.raises(ValueError, match="REPLICATE_VIDEO_MODEL"):
+        Settings(replicate_video_model="https://example.com/model")
+    with pytest.raises(ValueError, match="REPLICATE_TIMEOUT_SECONDS"):
+        Settings(replicate_timeout_seconds=29)
+    with pytest.raises(ValueError, match="AI_MAX_SCENES"):
+        Settings(ai_max_scenes=31)
 
 
 @pytest.mark.parametrize("video_format", ["landscape", "vertical", "square", "portrait", "cinema"])
@@ -303,3 +322,18 @@ def test_frame_fit_default_values_and_rejection():
         assert Settings.load(None, environ={"FRAME_FIT": value}).frame_fit == value
     with pytest.raises(ValueError, match="FRAME_FIT"):
         Settings.load(None, environ={"FRAME_FIT": "stretch"})
+
+
+def test_visual_fallback_settings_defaults_overrides_and_colour_validation(tmp_path):
+    settings = Settings()
+    assert (settings.fallback_photos, settings.fallback_cards) == (True, True)
+    assert (settings.card_background, settings.card_text_color) == ("#1F2433", "#FFFFFF")
+    env_file = tmp_path / ".env"
+    env_file.write_text("FALLBACK_PHOTOS=false\nCARD_BACKGROUND=#000000\nCARD_TEXT_COLOR=#FFEE00\n", encoding="utf-8")
+    loaded = Settings.load(env_file, {}, {"FALLBACK_CARDS": "false"})
+    assert (loaded.fallback_photos, loaded.fallback_cards) == (False, False)
+    assert (loaded.card_background, loaded.card_text_color) == ("#000000", "#FFEE00")
+    with pytest.raises(ValueError, match="CARD_BACKGROUND"):
+        Settings.load(None, {}, {"CARD_BACKGROUND": "navy"})
+    with pytest.raises(ValueError, match="CARD_TEXT_COLOR"):
+        Settings.load(None, {}, {"CARD_TEXT_COLOR": "#FFF"})

@@ -38,6 +38,8 @@ class Visual:
     ranking: dict | None = None
     download_location: str = ""
     kind: str = "video"
+    model: str = ""
+    generation_mode: str = ""
 
 
 # Existing stock-search and effect helpers import Clip. Keep the alias while the
@@ -129,7 +131,7 @@ def search_pexels_photos(keyword, key, settings):
             continue
         photos.append(Visual("pexels", str(photo["id"]), photo.get("url", ""),
             photo.get("photographer", ""), keyword, _photo_rendition(url, settings.resolution),
-            width, height, str(photo.get("alt") or photo.get("photographer") or "")[:2000],
+            width, height, str(photo.get("alt") or "")[:2000],
             kind="photo"))
     return _rank(photos, settings.resolution)
 
@@ -237,7 +239,7 @@ def stock_providers(settings):
             (settings.unsplash_access_key, search_unsplash))
 
 
-def source_scene(scene, index, settings, used, unusable=frozenset()):
+def source_scene(scene, index, settings, used, unusable=frozenset(), include_card=True):
     keyword = scene["visual_keyword"].strip()
     first_word = keyword.split()[0] if keyword.split() else keyword
     tiers = [("video", keyword)]
@@ -286,7 +288,9 @@ def source_scene(scene, index, settings, used, unusable=frozenset()):
                                     index, keyword)
                     return visual
 
-    if settings.fallback_cards:
+    if include_card and settings.fallback_cards:
+        names = ", ".join(f'"{query}"' for query in dict.fromkeys(tried))
+        logger.info("Scene %s: no video or photo for %s; using a text card", index, names or f'"{keyword}"')
         return Visual("generated", "", "", "", keyword, "", 0, 0,
                       str(scene.get("narration", "")), kind="card")
     raise RuntimeError(f"No footage for scene {index}; keywords tried: {', '.join(tried)}")
@@ -294,13 +298,16 @@ def source_scene(scene, index, settings, used, unusable=frozenset()):
 
 def source_broll(script, settings, workspace):
     has_provider = any((settings.pexels_api_key, settings.pixabay_api_key, settings.unsplash_access_key))
-    if not has_provider and not settings.fallback_cards:
+    generation_available = settings.visual_generation_mode != "off" and bool(settings.replicate_api_token)
+    if not has_provider and not settings.fallback_cards and not generation_available:
         raise ValueError("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     # A previous manifest must not make a partially rebuilt stage look complete.
     workspace.sources.unlink(missing_ok=True)
     workspace.path("broll_inputs.json").unlink(missing_ok=True)
     used, records = set(), []
     previous = None
+    # Counts provider attempts, not successes: a failed prediction can still be billed.
+    generation = {"attempts": 0}
     embedder = None
     if settings.stock_search_mode == "intelligent":
         from .stock_embeddings import LocalEmbedder
@@ -308,9 +315,14 @@ def source_broll(script, settings, workspace):
         embedder = LocalEmbedder(PROJECT_ROOT)
     for index, scene in enumerate(script["scenes"], 1):
         unusable = set()
+        candidates = []
         if settings.stock_search_mode == "intelligent" and has_provider:
             from .stock_search import intelligent_candidates
-            candidates = intelligent_candidates(scene,index,settings,workspace,used,previous,embedder)
+            try:
+                candidates = intelligent_candidates(scene,index,settings,workspace,used,previous,embedder)
+            except RuntimeError:
+                # No ranked video: the photo/card tiers below still apply.
+                candidates = []
             for clip in candidates:
                 try:
                     download_visual(clip,index,settings,workspace)
@@ -325,29 +337,36 @@ def source_broll(script, settings, workspace):
                     logger.warning("Scene %s: ranked clip unusable; trying the next candidate",index)
             else:
                 logger.info("Scene %s: intelligent video candidates unavailable; using configured visual fallback", index)
-                clip = _source_standard_scene(scene, index, settings, workspace, used, unusable)
+                clip = _source_standard_scene(scene, index, settings, workspace, used, unusable,
+                                              generation)
         else:
-            clip = _source_standard_scene(scene,index,settings,workspace,used,unusable)
+            clip = _source_standard_scene(scene,index,settings,workspace,used,unusable,
+                                          generation)
         previous = clip
         if clip.kind != "card":
             used.add((clip.provider, clip.video_id))
         record = asdict(clip)
         record.pop("download_url")
         record.pop("download_location", None)
+        if not record.get("model"):
+            record.pop("model", None)
+        if not record.get("generation_mode"):
+            record.pop("generation_mode", None)
         if record.get("ranking") is None:
             record.pop("ranking",None)
         file = f"clips/scene_{index:02d}.mp4" if clip.kind == "video" else f"clips/scene_{index:02d}.jpg"
         record.update(scene_index=index)
         if clip.kind != "card":
-            record.update(file=file, license_url=LICENSE_URLS[clip.provider])
+            record.update(file=file)
+            if clip.provider in LICENSE_URLS:
+                record.update(license_url=LICENSE_URLS[clip.provider])
         else:
             for field in ("download_url", "width", "height", "fps", "duration", "ranking"):
                 record.pop(field, None)
             record.pop("description", None)
             record.update(provider="generated", video_id="", page_url="", author="", keyword=scene["visual_keyword"])
-            logger.info("Scene %s: no video or photo for %r; using a text card", index, scene["visual_keyword"])
         if clip.kind == "photo":
-            logger.info("Scene %s: no video for %r; using %s photo %s", index,
+            logger.info('Scene %s: no video for "%s"; using %s photo %s', index,
                         scene["visual_keyword"], clip.provider, clip.video_id)
         from .scene_fill import attach_fill
         # Intelligent mode reuses its ranked list; standard mode searches again.
@@ -383,11 +402,23 @@ def download_visual(clip, index, settings, workspace):
         photo.unlink(missing_ok=True)
 
 
-def _source_standard_scene(scene,index,settings,workspace,used,unusable):
+def _source_standard_scene(scene,index,settings,workspace,used,unusable,generation=None):
     # Expired/failed download links are unusable results too. Search the
     # remaining candidates/providers instead of repeatedly selecting them.
     for attempt in range(60):
-        clip = source_scene(scene, index, settings, used, unusable)
+        try:
+            clip = source_scene(scene, index, settings, used, unusable, include_card=False)
+        except RuntimeError as stock_error:
+            clip = _generate_scene(scene, index, settings, workspace,
+                                   generation if generation is not None else {"attempts": 0})
+            if clip is None:
+                if settings.fallback_cards:
+                    logger.info('Scene %s: no stock or AI visual for "%s"; using a text card',
+                                index, scene["visual_keyword"])
+                    return Visual("generated", "", "", "", scene["visual_keyword"], "", 0, 0,
+                                  str(scene.get("narration", "")), kind="card")
+                raise stock_error
+            return clip
         try:
             download_visual(clip, index, settings, workspace)
             break
@@ -397,3 +428,51 @@ def _source_standard_scene(scene,index,settings,workspace,used,unusable):
     else:
         raise RuntimeError(f"No downloadable footage for scene {index}; keyword: {scene['visual_keyword']}")
     return clip
+
+
+def _generate_scene(scene, index, settings, workspace, generation):
+    mode = settings.visual_generation_mode
+    if mode == "off":
+        return None
+    if generation["attempts"] >= settings.ai_max_scenes:
+        logger.info("Scene %s: AI scene-generation limit reached", index)
+        return None
+    if not settings.replicate_api_token:
+        logger.warning("Scene %s: AI scene generation selected but REPLICATE_API_TOKEN is not configured", index)
+        return None
+    from .replicate import prediction_output, download_output
+    from .config import CANVAS_FORMATS
+    model = settings.replicate_image_model if mode == "image" else settings.replicate_video_model
+    description = scene.get("description") or scene.get("visual_description") or scene.get("narration", "")
+    prompt = (f"{scene.get('visual_keyword', '')}. {description} "
+              "Cinematic documentary scene, realistic natural lighting and motion, "
+              "no text, no captions, no logos.")[:4000]
+    aspect = CANVAS_FORMATS[settings.video_format]["ratio"]
+    if mode == "image":
+        inputs = {"prompt": prompt, "aspect_ratio": aspect, "num_outputs": 1,
+                  "output_format": "jpg", "output_quality": 90}
+        suffix, kind = "jpg", "photo"
+    else:
+        inputs = {"prompt": prompt, "aspect_ratio": aspect, "duration": 8,
+                  "resolution": "1080p" if settings.output_resolution != "720p" else "720p",
+                  "generate_audio": False}
+        suffix, kind = "mp4", "video"
+    target = workspace.photo(index) if kind == "photo" else workspace.clip(index)
+    generation["attempts"] += 1
+    try:
+        output, prediction_id = prediction_output(settings.replicate_api_token, model, inputs,
+                                                  settings.replicate_timeout_seconds)
+        download_output(output, target, mode)
+        if kind == "video":
+            streams = probe(target).get("streams", [])
+            if not any(stream.get("codec_type") == "video" and stream.get("width", 0) > 0
+                       and stream.get("height", 0) > 0 for stream in streams):
+                raise ValueError("Generated video has no valid video stream")
+        logger.info("Scene %s: generated %s visual with %s", index, mode, model)
+        return Visual("replicate", prediction_id, "", "", scene["visual_keyword"],
+                      output, 0, 0, prompt, kind=kind, model=model, generation_mode=mode)
+    except Exception as error:
+        target.unlink(missing_ok=True)
+        # Provider exceptions intentionally contain no response text or headers.
+        logger.warning("Scene %s: AI %s generation failed: %s", index, mode, redact(error))
+        return None

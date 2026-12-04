@@ -114,7 +114,7 @@ def test_migration_creates_tables_and_second_upgrade_is_noop():
     upgrade_to_head(engine)
     with engine.connect() as connection:
         version_after = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-    assert version_before == version_after == "0002_add_auth_tenancy"
+    assert version_before == version_after == "0004_add_ai_source_metadata"
     engine.dispose()
 
 
@@ -182,4 +182,53 @@ def test_migration_refuses_unknown_revision():
         connection.exec_driver_sql("INSERT INTO alembic_version VALUES ('future_revision')")
     with pytest.raises(RuntimeError, match="Unknown database schema revision"):
         upgrade_to_head(engine)
+    engine.dispose()
+
+
+def test_source_kind_migration_keeps_rows_as_videos_and_downgrades():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    created = datetime.now(timezone.utc)
+    with engine.begin() as connection:
+        config = alembic_config(connection)
+        command.upgrade(config, "0002_add_auth_tenancy")
+        connection.execute(text("""
+            INSERT INTO jobs (id, topic, options, status, steps, attempts, source, resumable,
+                              queue_generation, created_at, updated_at)
+            VALUES ('20261204-120000_kind', 'Kind', '{}', 'succeeded', '{}', '[]', 'ui', 1, 1, :at, :at)
+        """), {"at": created})
+        connection.execute(text("""
+            INSERT INTO job_sources (job_id, scene, provider, video_id, page_url, author, keyword)
+            VALUES ('20261204-120000_kind', 1, 'pexels', '1', 'https://example.test/1', 'Creator', 'ocean')
+        """))
+        command.upgrade(config, "0003_add_source_kind")
+        assert connection.exec_driver_sql("SELECT kind FROM job_sources").scalar_one() == "video"
+        command.downgrade(config, "0002_add_auth_tenancy")
+        assert "kind" not in {column["name"] for column in inspect(connection).get_columns("job_sources")}
+        assert connection.exec_driver_sql("SELECT video_id FROM job_sources").scalar_one() == "1"
+    engine.dispose()
+
+
+def test_ai_source_metadata_migration_preserves_existing_rows_and_downgrades():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    created = datetime.now(timezone.utc)
+    with engine.begin() as connection:
+        config = alembic_config(connection)
+        command.upgrade(config, "0003_add_source_kind")
+        connection.execute(text("""
+            INSERT INTO jobs (id, topic, options, status, steps, attempts, source, resumable,
+                              queue_generation, created_at, updated_at)
+            VALUES ('20261204-120000_ai', 'AI', '{}', 'succeeded', '{}', '[]', 'ui', 1, 1, :at, :at)
+        """), {"at": created})
+        connection.execute(text("""
+            INSERT INTO job_sources (job_id, scene, provider, video_id, page_url, author, keyword, kind)
+            VALUES ('20261204-120000_ai', 1, 'pexels', '1', 'https://example.test/1', 'Creator', 'ocean', 'video')
+        """))
+        command.upgrade(config, "head")
+        assert connection.execute(text("SELECT model, generation_mode FROM job_sources")).one() == (None, None)
+        columns = {column["name"] for column in inspect(connection).get_columns("job_sources")}
+        assert {"model", "generation_mode"} <= columns
+        command.downgrade(config, "0003_add_source_kind")
+        columns = {column["name"] for column in inspect(connection).get_columns("job_sources")}
+        assert "model" not in columns and "generation_mode" not in columns
+        assert connection.exec_driver_sql("SELECT video_id FROM job_sources").scalar_one() == "1"
     engine.dispose()

@@ -92,6 +92,7 @@ class JobRunner:
                     "--stock-max-queries",str(options.get("stock_max_queries",3)),
                     "--stock-max-candidates",str(options.get("stock_max_candidates",30)),
                     "--stock-min-short-side",str(options.get("stock_min_short_side",360))]
+        command += ["--visual-generation-mode", options.get("visual_generation_mode", "off")]
         voiceover_enabled = options.get("voiceover_enabled", True)
         if not isinstance(voiceover_enabled, bool):
             raise ValueError("Saved voiceover_enabled option must be a boolean")

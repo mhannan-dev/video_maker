@@ -16,10 +16,12 @@ from .languages import resolve
 _secrets: set[str] = set()
 
 _INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days",
-               "stock_max_queries", "stock_max_candidates", "stock_min_short_side"}
+               "stock_max_queries", "stock_max_candidates", "stock_min_short_side",
+               "replicate_timeout_seconds", "ai_max_scenes"}
 _FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
 _SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key",
-                  "unsplash_access_key", "unsplash_secret_key", "elevenlabs_api_key")
+                  "unsplash_access_key", "unsplash_secret_key", "elevenlabs_api_key",
+                  "replicate_api_token")
 _OUTPUT_RESOLUTIONS = {"720p": 720, "1080p": 1080, "1440p": 1440}
 CANVAS_FORMATS = {
     "landscape": {"label": "Landscape", "ratio": "16:9", "hint": "YouTube & more",
@@ -169,6 +171,12 @@ class Settings:
     unsplash_access_key: str = ""
     unsplash_secret_key: str = ""
     elevenlabs_api_key: str = ""
+    replicate_api_token: str = ""
+    replicate_image_model: str = "black-forest-labs/flux-schnell"
+    replicate_video_model: str = "google/veo-3.1-fast"
+    visual_generation_mode: str = "off"
+    replicate_timeout_seconds: int = 900
+    ai_max_scenes: int = 3
     deepseek_model: str = "deepseek-chat"
     tts_provider: str = "edge"
     tts_voice: str = ""
@@ -226,6 +234,16 @@ class Settings:
             object.__setattr__(self, "tts_voice", language.edge_default)
         if self.stock_search_mode not in {"standard", "intelligent"}:
             raise ValueError("STOCK_SEARCH_MODE must be standard or intelligent")
+        if self.visual_generation_mode not in {"off", "image", "video"}:
+            raise ValueError("VISUAL_GENERATION_MODE must be off, image or video")
+        model_pattern = r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
+        for name in ("replicate_image_model", "replicate_video_model"):
+            if not re.fullmatch(model_pattern, getattr(self, name)):
+                raise ValueError(f"{name.upper()} must be an owner/model identifier")
+        if not 30 <= self.replicate_timeout_seconds <= 3600:
+            raise ValueError("REPLICATE_TIMEOUT_SECONDS must be between 30 and 3600")
+        if not 0 <= self.ai_max_scenes <= 30:
+            raise ValueError("AI_MAX_SCENES must be between 0 and 30")
         if self.effects_mode not in EFFECTS_MODES:
             raise ValueError("EFFECTS_MODE must be off or subtle")
         for name in ("card_background", "card_text_color"):
@@ -291,6 +309,9 @@ class Settings:
                 "SUB_HIGHLIGHT_COLOR must be one of "
                 f"{', '.join(SUB_HIGHLIGHT_COLORS)}, got {self.sub_highlight_color!r}"
             )
+        for name in ("fallback_photos", "fallback_cards"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name.upper()} must be true or false")
         if self.sub_font_size < 1:
             raise ValueError(f"SUB_FONT_SIZE must be >= 1, got {self.sub_font_size}")
         if self.temp_retention_days < 0:

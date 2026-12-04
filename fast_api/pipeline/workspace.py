@@ -321,6 +321,13 @@ class Workspace:
                 search = render_options["stock_search"]
                 expected = {"script":script, "format":render_options["video_format"],
                             "resolution":render_options["output_resolution"], "search":search}
+                # Mirror stock_search.broll_inputs so a stored record can actually match.
+                fallbacks = render_options.get("visual_fallbacks")
+                if isinstance(fallbacks, dict):
+                    expected["providers"] = fallbacks.get("providers")
+                    expected["visual_fallbacks"] = {key: fallbacks.get(key)
+                                                    for key in ("photos", "cards", "keyword")}
+                    expected["ai_generation"] = render_options.get("ai_generation")
                 effects = render_options.get("effects_mode", "off")
                 if effects == "subtle":
                     expected["effects"] = "subtle"
