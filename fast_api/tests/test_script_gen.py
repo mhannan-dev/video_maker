@@ -47,7 +47,7 @@ def test_success_and_atomic_save(tmp_path):
 def test_retry_then_success(tmp_path):
     client = client_for("bad json", json.dumps(script()))
     ws = Workspace.create(tmp_path, "x")
-    assert generate_script("x", Settings(deepseek_api_key="fake"), ws, client) == script()
+    assert generate_script("x", Settings(deepseek_api_key="fake", language="en"), ws, client) == script()
     assert client.chat.completions.create.call_count == 2
 
 
@@ -85,7 +85,7 @@ def test_prompt_states_scene_count(tmp_path, duration, phrase):
 
 def test_prompt_requests_editorial_storytelling_and_scene_specific_visuals(tmp_path):
     client = client_for(json.dumps(script(25, scenes=2)))
-    generate_script("x", Settings(deepseek_api_key="fake", target_duration=10), Workspace.create(tmp_path, "x"), client)
+    generate_script("x", Settings(deepseek_api_key="fake", target_duration=10, language="en"), Workspace.create(tmp_path, "x"), client)
     prompt = client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
     assert "curiosity-driving but accurate hook" in prompt
     assert "each scene adds a distinct beat" in prompt
@@ -120,7 +120,7 @@ def test_language_specific_word_targets_and_prompt_rules(
 
 def test_wrong_scene_count_is_retried(tmp_path):
     client = client_for(json.dumps(script(25, scenes=5)), json.dumps(script(25, scenes=2)))
-    result = generate_script("x", Settings(deepseek_api_key="fake", target_duration=10), Workspace.create(tmp_path, "x"), client)
+    result = generate_script("x", Settings(deepseek_api_key="fake", target_duration=10, language="en"), Workspace.create(tmp_path, "x"), client)
     assert len(result["scenes"]) == 2
     assert "expected 2" in client.chat.completions.create.call_args_list[1].kwargs["messages"][-1]["content"]
 

@@ -5,10 +5,41 @@ import {FieldErrors} from "@/lib/api";
 import type {Job,StatusItem,StudioOptions} from "@/lib/types";
 import * as client from "@/lib/api";
 
-const options:StudioOptions={voices:[{name:"aria",locale:"en-US",gender:"Female"}],bgm_files:["music.mp3"],duration_presets:[10,15,20,30,60],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:25,label:"25 fps · Broadcast (PAL)"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:60,format:"landscape",resolution:"720p",frame_rate:30,voice:"aria",bgm:"random"},fake_mode:false,
+const options:StudioOptions={voices:[{name:"aria",locale:"en-US",gender:"Female"}],bgm_files:["music.mp3"],duration_presets:[10,15,20,30,60],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],format_presets:[{value:"landscape",label:"Landscape",ratio:"16:9",hint:"YouTube & more"},{value:"vertical",label:"Vertical",ratio:"9:16",hint:"Shorts & Reels"},{value:"square",label:"Square",ratio:"1:1",hint:"Social square"},{value:"portrait",label:"Portrait",ratio:"4:5",hint:"Feed portrait"},{value:"cinema",label:"Cinema",ratio:"21:9",hint:"Cinematic widescreen"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:25,label:"25 fps · Broadcast (PAL)"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:60,format:"landscape",resolution:"720p",frame_rate:30,voice:"aria",bgm:"random"},fake_mode:false,
   tts_providers:[{id:"edge",label:"Microsoft Edge TTS",configured:true,default_voice:"aria",voices:[{name:"aria",locale:"en-US",gender:"Female"}]},{id:"elevenlabs",label:"ElevenLabs",configured:true,default_voice:"george-id",voices:[{name:"george-id",label:"George",locale:"Multilingual",gender:"Male"}]}]};
 const base:Job={id:"20261201-153000_test",topic:"Test video",title:null,options:{duration:15,format:"vertical",voice:"aria",language:"English",bgm:"none"},status:"running",steps:{script:"done",broll:"done",voiceover:"running",subtitles:"pending",render:"pending"},attempts:[],error:null,failed_step:null,output_file:null,created_at:"2026-12-01T10:00:00Z",updated_at:"2026-12-01T10:00:00Z",source:"ui",resumable:true,queue_position:null,log:[]};
 afterEach(()=>vi.restoreAllMocks());
+
+test("subtle effects are initially selected and saved, and can be switched off",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByLabelText("Video effects")).toHaveValue("subtle");
+  expect(screen.getByText(/Gentle zoom and pan/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean waves"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).effects_mode).toBe("subtle");
+  fireEvent.change(screen.getByLabelText("Video effects"),{target:{value:"off"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(request.mock.calls[1][1]!.body as string).effects_mode).toBe("off");
+});
+
+test("job identifies subtle effects and shows cutaway source and licence",()=>{
+  render(<JobView job={{...base,options:{...base.options,effects_mode:"subtle"}}} sources={[{
+    scene_index:1,provider:"pexels",video_id:"1",page_url:"",author:"Main author",keyword:"ocean",
+    cutaway:{provider:"pixabay",video_id:"2",page_url:"https://pixabay.com/videos/2/",author:"Cutaway author",keyword:"waves",license_url:"https://pixabay.com/service/license-summary/"},
+  }]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/Subtle effects/)).toBeInTheDocument();
+  expect(screen.getByText("Cutaway · pixabay")).toBeInTheDocument();
+  expect(screen.getByRole("link",{name:"View cutaway ↗"})).toHaveAttribute("href","https://pixabay.com/videos/2/");
+  expect(screen.getByRole("link",{name:"Cutaway licence"})).toHaveAttribute("rel","noopener");
+});
+
+test("legacy job identifies effects off",()=>{
+  render(<JobView job={base} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/Effects off/)).toBeInTheDocument();
+});
 test("intelligent search is saved in the payload when ready",async()=>{
   const request=vi.spyOn(client,"api").mockResolvedValue(base);
   render(<NewVideoForm options={{...options,stock_search:{available:true,embedding_ready:true,weights:{semantic:.45,quality:.2,keyword:.15,aspect:.1,continuity:.1}}}} status={[]} onCreated={vi.fn()}/>);
@@ -29,11 +60,31 @@ test("missing intelligent search setup blocks submission while standard remains 
   expect(screen.getByRole("button",{name:"Create video"})).toBeEnabled();
 });
 
+test.each(["standard","intelligent"] as const)("search mode honours the install default %s",async(mode)=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={{...options,defaults:{...options.defaults,stock_search_mode:mode},stock_search:{available:true,embedding_ready:true,weights:{semantic:.45,quality:.2,keyword:.15,aspect:.1,continuity:.1}}}} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByLabelText("Stock video search")).toHaveValue(mode);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean waves"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).stock_search_mode).toBe(mode);
+});
+
+test("legacy jobs show standard search without a ranking explanation",()=>{
+  render(<JobView job={base} sources={[{scene_index:1,provider:"pexels",video_id:"1",page_url:"",author:"Author",keyword:"ocean"}]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/Standard stock search/)).toBeInTheDocument();
+  expect(screen.queryByText(/Why this clip/)).not.toBeInTheDocument();
+});
+
 test("ranked footage exposes the score and honest metadata basis",()=>{
   const components={semantic:.8,quality:.8,keyword:.8,aspect:.8,continuity:.8};
   render(<JobView job={{...base,options:{...base.options,stock_search_mode:"intelligent"}}} sources={[{scene_index:1,provider:"pexels",video_id:"1",page_url:"",author:"Author",keyword:"ocean",ranking:{total:.8,components,weights:{semantic:.45,quality:.2,keyword:.15,aspect:.1,continuity:.1},reason:"Best weighted match",basis:"Metadata only; no frame analysis"}}]} onAction={vi.fn()}/>);
   expect(screen.getByText("Why this clip · 80.0%")).toBeInTheDocument();
   expect(screen.getByText(/Semantic relevance · 45% weight/)).toBeInTheDocument();
+  expect(screen.getByText(/Metadata quality · 20% weight/)).toBeInTheDocument();
+  expect(screen.getByText(/Keyword relevance · 15% weight/)).toBeInTheDocument();
+  expect(screen.getByText(/Aspect ratio fit · 10% weight/)).toBeInTheDocument();
+  expect(screen.getByText(/Metadata continuity · 10% weight/)).toBeInTheDocument();
   expect(screen.getByText("Metadata only; no frame analysis")).toBeInTheDocument();
 });
 test("empty topic is blocked and duration defaults to fifteen",async()=>{
@@ -44,25 +95,43 @@ test("empty topic is blocked and duration defaults to fifteen",async()=>{
   expect(screen.getByRole("alert")).toHaveTextContent("Tell us");
   expect(request).not.toHaveBeenCalled();
 });
-test.each(["x","ক","😀"])("topic accepts 5000 Unicode characters after trimming: %s",async(character)=>{
+test.each(["x","ক","😀"])("topic accepts the 10-second limit after trimming: %s",async(character)=>{
   const request=vi.spyOn(client,"api").mockResolvedValue(base);
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
-  const topic=character.repeat(5000);
+  fireEvent.click(screen.getByRole("radio",{name:/10\s*sec/}));
+  const topic=character.repeat(400);
   fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:`  ${topic}  `}});
-  expect(screen.getByText("5000/5000")).toBeInTheDocument();
+  expect(screen.getByText("400/400")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Create video"}));
   await waitFor(()=>expect(request).toHaveBeenCalled());
   expect(JSON.parse(request.mock.calls[0][1]!.body as string).topic).toBe(topic);
 });
 
-test.each(["x","ক","😀"])("topic blocks more than 5000 Unicode characters: %s",async(character)=>{
+test.each(["x","ক","😀"])("topic blocks over the 10-second limit: %s",async(character)=>{
   const request=vi.spyOn(client,"api");
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
-  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:character.repeat(5001)}});
-  expect(screen.getByText("5001/5000")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("radio",{name:/10\s*sec/}));
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:character.repeat(401)}});
+  expect(screen.getByText("401/400")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Create video"}));
-  expect(screen.getByRole("alert")).toHaveTextContent("Keep your topic within 5000 characters.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Keep your topic within 400 characters.");
   expect(request).not.toHaveBeenCalled();
+});
+
+test("changing duration from ten to twenty seconds updates the topic limit",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("radio",{name:/10\s*sec/}));
+  const topic="x".repeat(800);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:topic}});
+  expect(screen.getByText("800/400")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  expect(screen.getByRole("alert")).toHaveTextContent("Keep your topic within 400 characters.");
+  fireEvent.click(screen.getByRole("radio",{name:/20\s*sec/}));
+  expect(screen.getByText("800/800")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).topic).toBe(topic);
 });
 
 test("server field errors retain the topic",async()=>{
@@ -156,6 +225,35 @@ test("cancel asks for confirmation and resume errors are shown",async()=>{
   view.rerender(<JobView job={{...base,status:"failed"}} sources={[]} onAction={async()=>{throw new Error("Still stopping");}}/>);
   fireEvent.click(screen.getByRole("button",{name:/Resume/}));await screen.findByText("Still stopping");
 });
+test("canvas picker shows all five formats and submits square",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  for(const label of ["Landscape","Vertical","Square","Portrait","Cinema"])
+    expect(screen.getByRole("radio",{name:new RegExp(label)})).toBeInTheDocument();
+  expect(screen.getByText("4:5 · Feed portrait")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("radio",{name:/Square/}));
+  expect(document.querySelector(".idea-poster")).toHaveClass("square");
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"A square story"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string).format).toBe("square");
+});
+
+test("job detail and player use portrait ratio and class",()=>{
+  render(<JobView job={{...base,status:"succeeded",options:{...base.options,format:"portrait"}}} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByLabelText("Finished video")).toHaveClass("portrait");
+  expect(screen.getByText(/4:5/)).toBeInTheDocument();
+});
+
+test("history shows each job's canvas ratio",()=>{
+  render(<HistoryTable jobs={[
+    {...base,id:"square",topic:"Square project",options:{...base.options,format:"square"}},
+    {...base,id:"cinema",topic:"Cinema project",options:{...base.options,format:"cinema"}},
+  ]}/>);
+  expect(screen.getByText("1:1")).toBeInTheDocument();
+  expect(screen.getByText("21:9")).toBeInTheDocument();
+});
+
 test("finished vertical video has a player, download and safe source links",()=>{
   render(<JobView job={{...base,status:"succeeded"}} sources={[{scene_index:1,provider:"pexels",video_id:"1",page_url:"https://www.pexels.com/video/1",author:"Creator",keyword:"ocean"}]} onAction={vi.fn()}/>);
   expect(screen.getByLabelText("Finished video")).toHaveClass("vertical");
@@ -169,6 +267,10 @@ test("history filters by status and labels CLI runs",()=>{
   expect(screen.getByRole("link",{name:/^Failed project/})).toBeInTheDocument();
   expect(screen.queryByText("Completed project")).not.toBeInTheDocument();
   expect(screen.getByText("CLI run")).toBeInTheDocument();
+});
+test("history dates are stable across locales",()=>{
+  render(<HistoryTable jobs={[{...base,created_at:"2026-12-01T10:00:00Z"}]}/>);
+  expect(screen.getByText("Dec 1, 2026")).toBeInTheDocument();
 });
 test("setup shows readiness and fix hints",()=>{
   render(<SetupList items={[{name:"DeepSeek",ok:false,hint:"Set DEEPSEEK_API_KEY in .env",required:true},{name:"FFmpeg",ok:true,hint:"On PATH",required:true}]}/>);

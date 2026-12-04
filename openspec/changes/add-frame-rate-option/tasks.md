@@ -30,7 +30,7 @@
 - [x] 4.1 In `web/lib/types.ts`, add `FrameRate` (`24|25|30|60`), `NewJob.frame_rate`, `JobOptions.frame_rate?`, `StudioOptions.frame_rate_presets` and `defaults.frame_rate`. Update the options fixtures in `web/tests/*.test.tsx` to match. Verify `npx tsc --noEmit` passes.
 - [x] 4.2 Add a "Frame rate" select (`id="frame-rate"`) after "Video resolution" in `web/components/studio.tsx`, initialised from `defaults.frame_rate`, with the hint text from design.md. Send it as a number in `frame_rate` on create. Verify `web/tests/studio.test.tsx`: selecting "60 fps" sends `frame_rate: 60`, and an untouched form sends `defaults.frame_rate`.
 - [x] 4.3 Show "Frame rate: N fps" in the job detail settings in `studio.tsx`, falling back to 30 when `options.frame_rate` is missing. Verify a `studio.test.tsx` case for a job with `frame_rate` 25 and one without the field.
-- [ ] 4.4 Extend `web/e2e/studio.spec.ts` to pick a frame rate on the New video form and assert it on the job page. Verify `npx playwright test` passes. If `e2e/visual-baseline.spec.ts` snapshots the form, update the baseline and say so.
+- [x] 4.4 Extend `web/e2e/studio.spec.ts` to pick a frame rate on the New video form and assert it on the job page. Verify `npx playwright test` passes. If `e2e/visual-baseline.spec.ts` snapshots the form, update the baseline and say so.
 - [x] 4.5 Verify `npm test` (from PowerShell), `npm run lint` and `npm run build` pass in `web/`.
 
 ## 5. Integration and review

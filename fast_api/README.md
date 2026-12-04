@@ -5,6 +5,18 @@ Voiceover is enabled by default. When voiceover is disabled, subtitles are also 
 the pipeline skips speech synthesis and transcription and generates scene timings from the
 requested duration.
 
+## Language, voices and fonts
+
+Bangla (`bn`) is the default language; pass `--language en` (or set `LANGUAGE=en`) for English.
+`TTS_VOICE` is only the default for the language its locale belongs to, so a configured English
+voice does not make a Bangla job fail: the job uses `bn-BD-NabanitaNeural` instead. An explicitly
+requested voice in the wrong language still fails preflight before any synthesis.
+
+Narrated Bangla videos need a font with Bengali glyphs. The repository ships Noto Sans Bengali
+(regular and bold, SIL Open Font License, see `assets/fonts/OFL.txt`) under `assets/fonts/`;
+override the family with `SUB_FONT` or, for Bangla only, `SUB_FONT_BN`. Burning those glyphs needs
+FFmpeg built with `libass` and HarfBuzz, otherwise conjuncts render incorrectly.
+
 ## Music-only video
 
 Choose a licensed music file already present under `assets/bgm/`:
@@ -46,6 +58,16 @@ and video; changed caption inputs regenerate transcription and video. Unchanged 
 are reused. Legacy unverified speech/captions may regenerate once to establish provenance.
 Pruned workspaces reuse matching output, or recreate intermediates when options require rebuilding.
 
+## Stock media providers
+
+B-roll uses Pexels and Pixabay videos, then Unsplash photos as a last resort. Set any of
+`PEXELS_API_KEY`, `PIXABAY_API_KEY` or `UNSPLASH_ACCESS_KEY`; missing or failing providers are
+skipped in that order. Unsplash needs only `UNSPLASH_ACCESS_KEY` for public search
+(`UNSPLASH_SECRET_KEY` is stored and redacted but not sent). Each photo becomes a 2-second silent
+MP4 matched to the output resolution and frame rate; its source record keeps the photographer,
+public page and `https://unsplash.com/license` link, but not signed download URLs. Photo licensing
+also requires the app to notify Unsplash when a photo is used, which the pipeline does.
+
 ## Intelligent stock video search
 
 Choose **Intelligent search** in the studio, or pass `--stock-search-mode intelligent` to the CLI.
@@ -72,7 +94,9 @@ Quality uses resolution/FPS; continuity uses aspect/FPS similarity. They do not 
 aesthetics or scene action. The sources panel explains this basis and each component's weight.
 
 Pexels/Pixabay results share one pool, with at most three queries and 30 candidates by default.
-Only unused candidates meeting the minimum short side (360 px default) qualify. Invalid downloads/video
+If that pool has no unused video and `UNSPLASH_ACCESS_KEY` is set, Unsplash photos are searched
+instead, so photos never outrank an available video. Only unused candidates meeting the minimum
+short side (360 px default) qualify. Invalid downloads/video
 advance to the next ranked result without repeated planning/search. A workspace-local SQLite index caches
 vectors and performs exact cosine retrieval over these candidates; it is not a global provider media index.
 Search plans/vectors are intermediates and are pruned with old completed workspaces; source explanations remain.
@@ -105,3 +129,36 @@ independent. `GET /api/options` exposes the installation value as `defaults.voic
 `GET /api/status` reports general FFmpeg readiness separately from the optional subtitle filter.
 Conditional dependencies include `required_for` metadata (for example `["voiceover"]` or
 `["subtitles"]`) so clients can decide whether to surface a warning for the current selections.
+
+
+## Automatic video effects
+
+The studio's **Video effects** control initially selects **Subtle**. It adds gentle
+zoom/pan, short fades through black, animated key phrases and related cutaways when
+available. Select **Off** to retain plain framing and hard cuts. The job page shows
+the saved mode; Behind the footage includes separate cutaway source/licence links.
+
+CLI example (from `fast_api/`):
+
+```powershell
+python main.py "Why ocean waves form" --language en --effects subtle --duration 20
+```
+
+`EFFECTS_MODE=off` is the backward-compatible CLI/API installation default. Use
+`--effects off` or API `effects_mode: "off"` explicitly for plain renders. Saved
+legacy jobs always pass off. New API jobs accept off/subtle/null; omitted/null uses
+the install default. `GET /api/options` adds `effects_presets` and `defaults.effects_mode`.
+
+Subtle motion is deterministic and crops at most six percent; it does not detect
+subjects. Scene fades preserve the timeline, with narration and subtitles untouched.
+Key text comes from a bounded phrase in the script, or the first six narration words
+for older scripts; Bangla uses the bundled Bengali font and libass. Top-aligned
+captions move key text to a lower safe zone. Subtle requires libass even with captions
+off. Effects increase rendering time.
+
+Related cutaways use existing Pexels/Pixabay credentials and one supporting-detail
+query per configured video provider for scenes 1, 3, 5 and 7, at most four per video.
+The renderer uses them only on scenes at least four seconds long. An unavailable or
+failed secondary clip is logged and the main shot is retained. Off makes no extra
+cutaway queries. Download URLs and credentials are excluded from public credits.
+Changing effects or losing recorded cutaway files invalidates stale resume artifacts.

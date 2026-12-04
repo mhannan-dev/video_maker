@@ -51,6 +51,16 @@ def test_store_roundtrip_safe_ids_and_discovery(tmp_path, database_engine):
     assert store.get(old.root.name).output_file == output.name
 
 
+@pytest.mark.parametrize("video_format", ["landscape", "vertical", "square", "portrait", "cinema"])
+def test_canvas_roundtrips_to_fake_cli(tmp_path, database_engine, video_format):
+    store = JobStore(tmp_path, database_engine)
+    runner = JobRunner(store, [sys.executable, str(FAKE)])
+    job = store.create("Canvas", {**OPTIONS, "format":video_format})
+    assert store.get(job.id).options["format"] == video_format
+    command = runner.command_for(job)
+    assert command[command.index("--format") + 1] == video_format
+
+
 def test_recovery(tmp_path, database_engine):
     store = JobStore(tmp_path, database_engine)
     queued = store.create("queued", OPTIONS)

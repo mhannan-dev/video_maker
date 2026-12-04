@@ -9,10 +9,17 @@ import requests
 
 from .config import redact
 from .workspace import atomic_output, write_json
-from .media import probe
+from .media import probe, run_ffmpeg
 
 logger = logging.getLogger(__name__)
 TIMEOUT = (10, 60)
+UNSPLASH_SEARCH = "https://api.unsplash.com/search/photos"
+UNSPLASH_LICENSE = "https://unsplash.com/license"
+LICENSE_URLS = {
+    "pexels": "https://www.pexels.com/license/",
+    "pixabay": "https://pixabay.com/service/license-summary/",
+    "unsplash": UNSPLASH_LICENSE,
+}
 
 
 @dataclass
@@ -29,6 +36,7 @@ class Clip:
     fps: float = 0
     duration: float = 0
     ranking: dict | None = None
+    download_location: str = ""
 
 
 def page_description(url):
@@ -47,16 +55,19 @@ def _choose_file(files, resolution):
 
 def _rank(clips, resolution):
     width, height = resolution
-    return sorted(clips, key=lambda c: (
-        (c.width >= c.height) != (width >= height),
-        not (c.width >= width and c.height >= height),
-        c.width * c.height if c.width >= width and c.height >= height else -(c.width * c.height)))
+    target = width / height
+    def key(clip):
+        adequate = clip.width >= width and clip.height >= height
+        ratio = clip.width / clip.height if clip.height else 0
+        return (abs(ratio - target), not adequate,
+                clip.width * clip.height if adequate else -(clip.width * clip.height))
+    return sorted(clips, key=key)
 
 
 def search_pexels(keyword, key, settings):
     response = requests.get("https://api.pexels.com/videos/search",
         headers={"Authorization": key}, params={"query": keyword, "orientation":
-        "portrait" if settings.video_format == "vertical" else "landscape", "per_page": 10}, timeout=TIMEOUT)
+        settings.stock_orientation, "per_page": 10}, timeout=TIMEOUT)
     response.raise_for_status()
     clips = []
     for video in response.json().get("videos", []):
@@ -86,11 +97,65 @@ def search_pixabay(keyword, key, settings):
     return _rank(clips, settings.resolution)
 
 
-def download(url, path):
+def _unsplash_headers(key):
+    return {"Authorization": f"Client-ID {key}"}
+
+
+def _unsplash_rendition(url, resolution):
+    long_edge = min(max(resolution) * 3 // 2, 5120)
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}w={long_edge}&fit=max&fm=jpg&q=85"
+
+
+def search_unsplash(keyword, key, settings):
+    response = requests.get(UNSPLASH_SEARCH, headers=_unsplash_headers(key),
+        params={"query": keyword, "per_page": 10, "content_filter": "high",
+                "orientation": settings.stock_orientation},
+        timeout=TIMEOUT)
+    response.raise_for_status()
+    clips = []
+    for photo in response.json().get("results", []):
+        if not isinstance(photo, dict) or not photo.get("id"):
+            continue
+        urls, links, user = photo.get("urls") or {}, photo.get("links") or {}, photo.get("user") or {}
+        raw, width, height = urls.get("raw"), photo.get("width"), photo.get("height")
+        if not raw or not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+            continue
+        description = photo.get("alt_description") or photo.get("description") or ""
+        clips.append(Clip("unsplash", str(photo["id"]), links.get("html", ""), user.get("name", ""),
+            keyword, _unsplash_rendition(raw, settings.resolution), width, height,
+            str(description)[:2000], 0, 0, download_location=links.get("download_location", "")))
+    return _rank(clips, settings.resolution)
+
+
+def trigger_unsplash_download(clip, key):
+    if not clip.download_location:
+        return
+    try:
+        requests.get(clip.download_location, headers=_unsplash_headers(key), timeout=TIMEOUT).raise_for_status()
+    except (requests.RequestException, ValueError) as error:
+        logger.warning("Unsplash download trigger failed: %s", redact(error))
+
+
+def photo_clip(source, destination, settings):
+    width, height = settings.resolution
+    command = ["-loop", "1", "-i", str(source), "-t", "2", "-vf",
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+        f"fps={settings.frame_rate},setsar=1",
+        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    with atomic_output(destination) as temporary:
+        run_ffmpeg([*command, str(temporary)], cwd=Path(source).parent)
+
+
+def download(url, path, expected_type=None):
     for attempt in range(2):
         try:
             with requests.get(url, stream=True, timeout=TIMEOUT) as response:
                 response.raise_for_status()
+                if expected_type:
+                    content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                    if not content_type.startswith(expected_type.lower()):
+                        raise IOError(f"Expected {expected_type} response, got {content_type or 'no content type'}")
                 size = 0
                 with atomic_output(path) as temporary:
                     with temporary.open("wb") as file:
@@ -107,12 +172,18 @@ def download(url, path):
                 raise
 
 
+def stock_providers(settings):
+    return ((settings.pexels_api_key, search_pexels),
+            (settings.pixabay_api_key, search_pixabay),
+            (settings.unsplash_access_key, search_unsplash))
+
+
 def source_scene(scene, index, settings, used, unusable=frozenset()):
     keyword = scene["visual_keyword"].strip()
     keywords = list(dict.fromkeys([keyword, keyword.split()[0], settings.fallback_keyword]))
     duplicate = None
     for query in keywords:
-        for key, search in ((settings.pexels_api_key, search_pexels), (settings.pixabay_api_key, search_pixabay)):
+        for key, search in stock_providers(settings):
             if not key:
                 continue
             try:
@@ -133,8 +204,8 @@ def source_scene(scene, index, settings, used, unusable=frozenset()):
 
 
 def source_broll(script, settings, workspace):
-    if not settings.pexels_api_key and not settings.pixabay_api_key:
-        raise ValueError("PEXELS_API_KEY or PIXABAY_API_KEY is required")
+    if not any((settings.pexels_api_key, settings.pixabay_api_key, settings.unsplash_access_key)):
+        raise ValueError("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     # A previous manifest must not make a partially rebuilt stage look complete.
     workspace.sources.unlink(missing_ok=True)
     workspace.path("broll_inputs.json").unlink(missing_ok=True)
@@ -152,7 +223,7 @@ def source_broll(script, settings, workspace):
             candidates = intelligent_candidates(scene,index,settings,workspace,used,previous,embedder)
             for clip in candidates:
                 try:
-                    download(clip.download_url,workspace.clip(index))
+                    download_visual(clip,index,settings,workspace)
                     streams = probe(workspace.clip(index)).get("streams",[])
                     if not any(stream.get("codec_type")=="video" and
                                min(stream.get("width",0),stream.get("height",0))>=settings.stock_min_short_side
@@ -170,15 +241,31 @@ def source_broll(script, settings, workspace):
         used.add((clip.provider, clip.video_id))
         record = asdict(clip)
         record.pop("download_url")
+        record.pop("download_location", None)
         if record.get("ranking") is None:
             record.pop("ranking",None)
         record.update(scene_index=index, file=f"clips/scene_{index:02d}.mp4",
-            license_url="https://www.pexels.com/license/" if clip.provider == "pexels" else "https://pixabay.com/service/license-summary/")
+            license_url=LICENSE_URLS[clip.provider])
         records.append(record)
+    from .effects import source_cutaways
+    source_cutaways(script, settings, workspace, records, used)
     write_json(workspace.sources, records)
     from .stock_search import broll_inputs
     write_json(workspace.path("broll_inputs.json"),broll_inputs(script,settings))
     return records
+
+
+def download_visual(clip, index, settings, workspace):
+    if clip.provider != "unsplash":
+        download(clip.download_url, workspace.clip(index))
+        return
+    trigger_unsplash_download(clip, settings.unsplash_access_key)
+    photo = workspace.path(f"clips/scene_{index:02d}.photo.jpg")
+    try:
+        download(clip.download_url, photo, expected_type="image/")
+        photo_clip(photo, workspace.clip(index), settings)
+    finally:
+        photo.unlink(missing_ok=True)
 
 
 def _source_standard_scene(scene,index,settings,workspace,used,unusable):
@@ -187,9 +274,9 @@ def _source_standard_scene(scene,index,settings,workspace,used,unusable):
     for attempt in range(60):
         clip = source_scene(scene, index, settings, used, unusable)
         try:
-            download(clip.download_url, workspace.clip(index))
+            download_visual(clip, index, settings, workspace)
             break
-        except (requests.RequestException, OSError) as error:
+        except (requests.RequestException, OSError, ValueError, RuntimeError) as error:
             logger.warning("Stock download failed for scene %s: %s", index, redact(error))
             unusable.add((clip.provider, clip.video_id))
     else:

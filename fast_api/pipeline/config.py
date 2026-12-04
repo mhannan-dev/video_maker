@@ -17,9 +17,48 @@ _secrets: set[str] = set()
 _INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days",
                "stock_max_queries", "stock_max_candidates", "stock_min_short_side"}
 _FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
-_SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key")
-_OUTPUT_RESOLUTIONS = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)}
+_SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key",
+                  "unsplash_access_key", "unsplash_secret_key", "elevenlabs_api_key")
+_OUTPUT_RESOLUTIONS = {"720p": 720, "1080p": 1080, "1440p": 1440}
+CANVAS_FORMATS = {
+    "landscape": {"label": "Landscape", "ratio": "16:9", "hint": "YouTube & more",
+                  "orientation": "landscape", "short_side": 9, "long_side": 16, "long_edge": "width"},
+    "vertical": {"label": "Vertical", "ratio": "9:16", "hint": "Shorts & Reels",
+                 "orientation": "portrait", "short_side": 9, "long_side": 16, "long_edge": "height"},
+    "square": {"label": "Square", "ratio": "1:1", "hint": "Social square",
+               "orientation": "square", "short_side": 1, "long_side": 1, "long_edge": "width"},
+    "portrait": {"label": "Portrait", "ratio": "4:5", "hint": "Feed portrait",
+                 "orientation": "portrait", "short_side": 4, "long_side": 5, "long_edge": "height"},
+    "cinema": {"label": "Cinema", "ratio": "21:9", "hint": "Cinematic widescreen",
+               "orientation": "landscape", "short_side": 9, "long_side": 21, "long_edge": "width"},
+}
 FRAME_RATES = (24, 25, 30, 60)
+EFFECTS_MODES = {"off": "Off", "subtle": "Subtle"}
+SUB_STYLES = {"outline": "Outline", "box": "Box", "highlight": "Highlight"}
+SUB_POSITIONS = {"bottom": "Bottom", "middle": "Middle", "top": "Top"}
+SUB_SIZES = {"small": 18, "medium": 24, "large": 32}
+SUB_TEXT_COLORS = {"white": "&H00FFFFFF", "yellow": "&H0000FFFF"}
+SUB_HIGHLIGHT_COLORS = {
+    "yellow": "&H0000FFFF",
+    "green": "&H0000FF00",
+    "cyan": "&H00FFFF00",
+}
+
+
+def _even(value: float) -> int:
+    return int(round(value / 2.0)) * 2
+
+
+def canvas_resolution(video_format: str, output_resolution: str) -> tuple[int, int]:
+    spec = CANVAS_FORMATS[video_format]
+    short = _OUTPUT_RESOLUTIONS[output_resolution]
+    long = _even(short * spec["long_side"] / spec["short_side"])
+    return (long, short) if spec["long_edge"] == "width" else (short, long)
+
+
+def format_presets() -> list[dict[str, str]]:
+    return [{"value": value, "label": spec["label"], "ratio": spec["ratio"], "hint": spec["hint"]}
+            for value, spec in CANVAS_FORMATS.items()]
 _FRAME_RATE_ERROR = "FRAME_RATE must be one of 24, 25, 30, 60, got {!r}"
 
 
@@ -63,6 +102,7 @@ def _coerce_value(field_name: str, raw: Any) -> Any:
     if field_name in {
         "bgm_disabled",
         "subtitles_enabled",
+        "burn_subtitles",
         "voiceover_enabled",
         "verify_tts_language",
     }:
@@ -122,6 +162,8 @@ class Settings:
     deepseek_api_key: str = ""
     pexels_api_key: str = ""
     pixabay_api_key: str = ""
+    unsplash_access_key: str = ""
+    unsplash_secret_key: str = ""
     elevenlabs_api_key: str = ""
     deepseek_model: str = "deepseek-chat"
     tts_provider: str = "edge"
@@ -137,11 +179,18 @@ class Settings:
     video_format: str = "landscape"
     output_resolution: str = "1080p"
     frame_rate: int = 30
+    effects_mode: str = "off"
     bgm_volume: float = 0.15
     sub_font: str = ""
     sub_font_bn: str = ""
     sub_font_size: int = 24
     sub_color: str = "&H00FFFFFF"
+    sub_style: str = "outline"
+    sub_position: str = "bottom"
+    sub_size: str = ""
+    sub_text_color: str = ""
+    sub_highlight_color: str = "yellow"
+    burn_subtitles: bool = True
     fallback_keyword: str = "nature"
     stock_search_mode: str = "standard"
     stock_search_model: str = "deepseek-flash"
@@ -161,11 +210,15 @@ class Settings:
     def __post_init__(self) -> None:
         language = resolve(self.language)
         object.__setattr__(self, "language", language.code)
-        voice = self.tts_voice.strip()
-        if not voice or voice.split("-", 1)[0].casefold() != language.code:
+        # An explicit voice is kept even when it belongs to another language, so
+        # preflight and synthesis can reject the mismatch instead of silently
+        # speaking with a different voice. Configured defaults are filtered in load().
+        if not self.tts_voice.strip():
             object.__setattr__(self, "tts_voice", language.edge_default)
         if self.stock_search_mode not in {"standard", "intelligent"}:
             raise ValueError("STOCK_SEARCH_MODE must be standard or intelligent")
+        if self.effects_mode not in EFFECTS_MODES:
+            raise ValueError("EFFECTS_MODE must be off or subtle")
         if not self.stock_search_model.strip():
             raise ValueError("STOCK_SEARCH_MODEL must not be empty")
         for field, low, high in (("stock_max_queries",1,3),("stock_max_candidates",1,60),
@@ -179,9 +232,10 @@ class Settings:
             raise ValueError(
                 f"TTS_PROVIDER must be 'edge' or 'elevenlabs', got {self.tts_provider!r}"
             )
-        if self.video_format not in ("landscape", "vertical"):
+        if self.video_format not in CANVAS_FORMATS:
+            choices = "', '".join(CANVAS_FORMATS)
             raise ValueError(
-                f"VIDEO_FORMAT must be 'landscape' or 'vertical', got {self.video_format!r}"
+                f"VIDEO_FORMAT must be '{choices}', got {self.video_format!r}"
             )
         if self.output_resolution not in _OUTPUT_RESOLUTIONS:
             raise ValueError(
@@ -194,8 +248,34 @@ class Settings:
             raise ValueError(f"TARGET_DURATION must be positive, got {self.target_duration}")
         if self.script_attempts < 1:
             raise ValueError(f"SCRIPT_ATTEMPTS must be >= 1, got {self.script_attempts}")
-        if self.sub_max_words < 1:
-            raise ValueError(f"SUB_MAX_WORDS must be >= 1, got {self.sub_max_words}")
+        if not 1 <= self.sub_max_words <= 8:
+            raise ValueError(
+                f"SUB_MAX_WORDS must be between 1 and 8, got {self.sub_max_words}"
+            )
+        if self.sub_style not in SUB_STYLES:
+            raise ValueError(
+                f"SUB_STYLE must be one of {', '.join(SUB_STYLES)}, got {self.sub_style!r}"
+            )
+        if self.sub_position not in SUB_POSITIONS:
+            raise ValueError(
+                "SUB_POSITION must be one of "
+                f"{', '.join(SUB_POSITIONS)}, got {self.sub_position!r}"
+            )
+        if self.sub_size and self.sub_size not in SUB_SIZES:
+            raise ValueError(
+                f"SUB_SIZE must be one of {', '.join(SUB_SIZES)} or empty, "
+                f"got {self.sub_size!r}"
+            )
+        if self.sub_text_color and self.sub_text_color not in SUB_TEXT_COLORS:
+            raise ValueError(
+                "SUB_TEXT_COLOR must be one of "
+                f"{', '.join(SUB_TEXT_COLORS)} or empty, got {self.sub_text_color!r}"
+            )
+        if self.sub_highlight_color not in SUB_HIGHLIGHT_COLORS:
+            raise ValueError(
+                "SUB_HIGHLIGHT_COLOR must be one of "
+                f"{', '.join(SUB_HIGHLIGHT_COLORS)}, got {self.sub_highlight_color!r}"
+            )
         if self.sub_font_size < 1:
             raise ValueError(f"SUB_FONT_SIZE must be >= 1, got {self.sub_font_size}")
         if self.temp_retention_days < 0:
@@ -217,8 +297,11 @@ class Settings:
 
     @property
     def resolution(self) -> tuple[int, int]:
-        width, height = _OUTPUT_RESOLUTIONS[self.output_resolution]
-        return (height, width) if self.video_format == "vertical" else (width, height)
+        return canvas_resolution(self.video_format, self.output_resolution)
+
+    @property
+    def stock_orientation(self) -> str:
+        return CANVAS_FORMATS[self.video_format]["orientation"]
 
     @classmethod
     def load(
@@ -253,5 +336,12 @@ class Settings:
                 parsed = _coerce_value(f.name, overrides[f.name])
                 if parsed is not None:
                     values[f.name] = parsed
+
+        # A configured TTS_VOICE is only the default for the language of its locale;
+        # jobs in the other language fall back to that language's registry default.
+        if not (overrides and overrides.get("tts_voice") is not None):
+            voice = str(values["tts_voice"]).strip()
+            if voice and voice.split("-", 1)[0].casefold() != resolve(values["language"]).code:
+                values["tts_voice"] = ""
 
         return cls(**values)

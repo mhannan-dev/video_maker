@@ -147,6 +147,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         # Web jobs stored before frame rates were selectable always rendered at 30 fps.
         if isinstance(result.get("options"), dict):
             result["options"].setdefault("frame_rate", 30)
+            result["options"].setdefault("effects_mode", "off")
         result["queue_position"] = runner.queue_position(job.id) if job.status == "queued" else None
         if with_log:
             try:
@@ -307,6 +308,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
                 "msg":"Choose a music file from the available list", "input":body.bgm}])
         settings = options.settings()
         stock_mode = body.stock_search_mode or settings.stock_search_mode
+        effects_mode = body.effects_mode or settings.effects_mode
         if stock_mode == "intelligent" and not fake:
             from pipeline.stock_embeddings import embedding_ready
             if not settings.deepseek_api_key or not embedding_ready(root):
@@ -326,12 +328,22 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         elif selected_bgm == "random":
             selected_bgm = "none"
         music_info = track_info(root, selected_bgm) or {}
+        caption_options = {
+            key: value
+            for key in (
+                "subtitle_style", "subtitle_position", "subtitle_size", "subtitle_color",
+                "subtitle_highlight_color", "subtitle_words", "burn_subtitles",
+            )
+            if (value := getattr(body, key)) is not None
+        }
         job = store.create(body.topic, {"duration":body.duration, "format":body.format,
+            "effects_mode":effects_mode,
             "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
             "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
             "stock_min_short_side":settings.stock_min_short_side,
             "resolution":body.resolution, "frame_rate":body.frame_rate,
             "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
+            **caption_options,
             "voice":body.voice or (settings.elevenlabs_voice_id if provider=="elevenlabs" else settings.tts_voice),
             "tts_provider":provider, "elevenlabs_model_id":settings.elevenlabs_model_id,
             "language":settings.language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},
@@ -378,6 +390,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         if not path.is_file():
             return []
         from pipeline.stock_search import public_ranking
+        from pipeline.effects import public_cutaway
         fields = {"scene_index","provider","video_id","page_url","author","keyword","file","license_url"}
         saved = read_json(path)
         result = []
@@ -388,6 +401,9 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             ranking = public_ranking(item.get("ranking"))
             if ranking is not None:
                 source["ranking"] = ranking
+            cutaway = public_cutaway(item.get("cutaway"))
+            if cutaway is not None:
+                source["cutaway"] = cutaway
             result.append(source)
         return result
 
@@ -409,6 +425,30 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             raise HTTPException(404, "Video not available")
         return FileResponse(path, media_type="video/mp4", filename=path.name,
             content_disposition_type="attachment" if download else "inline")
+
+    @application.get("/api/jobs/{job_id}/subtitles")
+    def subtitles(job_id: str, context: AuthContext = Depends(current_auth)):
+        job = job_or_404(job_id, context.workspace_id)
+        filename = job.output_file
+        if (
+            job.status != "succeeded"
+            or not job.options.get("subtitles_enabled", False)
+            or not filename
+            or Path(filename).name != filename
+        ):
+            raise HTTPException(404, "Subtitles not available")
+        if not store.output_is_unique(job.id, filename):
+            raise HTTPException(404, "Subtitles not available")
+        base = (root / "output").resolve()
+        path = (base / Path(filename).with_suffix(".srt").name).resolve()
+        if path.parent != base or not path.is_file():
+            raise HTTPException(404, "Subtitles not available")
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            filename=path.name,
+            content_disposition_type="attachment",
+        )
 
     return application
 

@@ -1,6 +1,14 @@
 """Validated public request schema; API keys are never request fields."""
+import math
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+MAX_TOPIC_LENGTH = 5000
+
+
+def topic_limit(duration):
+    """Maximum topic length shared with the web form: 40 code points per second, capped."""
+    return min(MAX_TOPIC_LENGTH, math.floor(float(duration) * 40))
 
 
 class QuickLogin(BaseModel):
@@ -11,17 +19,34 @@ class QuickLogin(BaseModel):
 
 class CreateJob(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
-    topic: str = Field(min_length=1, max_length=5000)
     duration: float = Field(default=15, ge=5, le=300)
-    format: Literal["landscape", "vertical"] = "landscape"
+    topic: str = Field(min_length=1, max_length=MAX_TOPIC_LENGTH)
+    format: Literal["landscape", "vertical", "square", "portrait", "cinema"] = "landscape"
     resolution: Literal["720p", "1080p", "1440p"] = "720p"
     frame_rate: Literal[24, 25, 30, 60] = 30
     voice: str | None = Field(default=None, min_length=1, max_length=100)
     voiceover_enabled: StrictBool | None = None
     subtitles_enabled: bool = False
+    subtitle_style: Literal["outline", "box", "highlight"] | None = None
+    subtitle_position: Literal["bottom", "middle", "top"] | None = None
+    subtitle_size: Literal["small", "medium", "large"] | None = None
+    subtitle_color: Literal["white", "yellow"] | None = None
+    subtitle_highlight_color: Literal["yellow", "green", "cyan"] | None = None
+    subtitle_words: int | None = Field(default=None, ge=1, le=8)
+    burn_subtitles: StrictBool | None = None
     bgm: str = Field(default="random", min_length=1, max_length=255)
     tts_provider: Literal["edge", "elevenlabs"] | None = None
     stock_search_mode: Literal["standard", "intelligent"] | None = None
+    effects_mode: Literal["off", "subtle"] | None = None
+
+    @field_validator("topic")
+    @classmethod
+    def topic_fits_duration(cls, value, info):
+        duration = info.data.get("duration", 15)
+        limit = topic_limit(duration)
+        if len(value) > limit:
+            raise ValueError(f"Keep the topic within {limit} characters for a {duration:g}-second video")
+        return value
 
     @field_validator("bgm")
     @classmethod

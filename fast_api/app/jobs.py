@@ -259,11 +259,15 @@ class JobStore:
             details = {(item["scene_index"],item["provider"],str(item["video_id"])):item
                        for item in manifest if isinstance(item,dict)}
             from pipeline.stock_search import public_ranking
+            from pipeline.effects import public_cutaway
             for item in result:
                 saved = details.get((item["scene_index"],item["provider"],str(item["video_id"])),{})
                 ranking = public_ranking(saved.get("ranking"))
                 if ranking is not None:
                     item["ranking"] = ranking
+                cutaway = public_cutaway(saved.get("cutaway"))
+                if cutaway is not None:
+                    item["cutaway"] = cutaway
         except (KeyError,OSError,ValueError,TypeError):
             pass
         return result

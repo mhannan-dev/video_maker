@@ -1,0 +1,152 @@
+from dataclasses import replace
+from unittest.mock import Mock
+
+import pytest
+
+from pipeline import broll, cli
+from pipeline.config import Settings
+from pipeline.effects import (cutaway_path, key_phrase, motion_filter, public_cutaway,
+                              scene_command, source_cutaways, write_key_text)
+from pipeline.render import render_fingerprint
+from pipeline.script_gen import generate_script, validate_script
+from pipeline.stock_search import broll_inputs
+from pipeline.workspace import Workspace, write_json
+
+
+def credit(identifier="2"):
+    return dict(provider="pexels", video_id=identifier, page_url=f"https://www.pexels.com/video/{identifier}/",
+                author="Creator", keyword="ocean detail", license_url=broll.LICENSE_URLS["pexels"])
+
+
+def test_effects_config_cli_and_validation():
+    assert Settings().effects_mode == "off"
+    assert Settings.load(None, environ={"EFFECTS_MODE":"subtle"}).effects_mode == "subtle"
+    args = cli.parser().parse_args(["Ocean", "--effects", "subtle"])
+    assert cli.settings_overrides(args)["effects_mode"] == "subtle"
+    assert cli.settings_overrides(cli.parser().parse_args(["Ocean"]))["effects_mode"] is None
+    with pytest.raises(ValueError, match="EFFECTS_MODE"):
+        Settings(effects_mode="loud")
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["Ocean", "--effects", "loud"])
+
+
+def test_effects_preflight_requires_libass_without_captions(monkeypatch):
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda:True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda:True)
+    monkeypatch.setattr(cli, "has_subtitles_filter", lambda:False)
+    settings=Settings(language="en",effects_mode="subtle",subtitles_enabled=False,
+                      voiceover_enabled=False,deepseek_api_key="fake",pexels_api_key="fake")
+    with pytest.raises(RuntimeError,match="libass"):
+        cli.preflight(settings)
+    cli.preflight(replace(settings,effects_mode="off"))
+
+
+def test_script_fields_are_optional_and_bounded():
+    script={"title":"Ocean", "scenes":[{"narration":"Ocean waves", "visual_keyword":"ocean"}]}
+    assert validate_script(script)==[]
+    for field in ("key_text","cutaway_keyword"):
+        for value in (None, "", "x"*61):
+            bad={"title":"Ocean","scenes":[{**script["scenes"][0],field:value}]}
+            assert any(field in error for error in validate_script(bad))
+    assert key_phrase({"key_text":r"{\pos(1,2)}hello\Nworld"}) == "pos(1,2) hello Nworld"
+    assert len(key_phrase({"narration":"x"*100})) == 60
+
+
+@pytest.mark.parametrize("mode",["off","subtle"])
+def test_script_prompt_requests_effect_fields_only_when_enabled(mode,tmp_path):
+    import json
+    from types import SimpleNamespace
+    client=Mock()
+    payload={"title":"Ocean","scenes":[{"narration":" ".join(["waves"]*12),"visual_keyword":"ocean"}]}
+    client.chat.completions.create.return_value=SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+    generate_script("Ocean",Settings(language="en",target_duration=5,deepseek_api_key="fake",effects_mode=mode),
+                    Workspace.create(tmp_path,"script"),client)
+    prompt=client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+    assert ('"key_text"' in prompt)==(mode=="subtle")
+    assert ('"cutaway_keyword"' in prompt)==(mode=="subtle")
+
+
+def test_cutaway_credit_drops_private_fields_and_rejects_signed_urls():
+    assert public_cutaway({**credit(),"download_url":"PRIVATE","file":"PRIVATE"}) == credit()
+    assert public_cutaway({**credit(),"page_url":"https://example.com/?token=private"}) is None
+    assert public_cutaway({**credit(),"provider":"unsplash"}) is None
+    assert public_cutaway({**credit(),"page_url":"https://[invalid"}) is None
+
+
+def test_cutaways_are_bounded_distinct_and_optional(monkeypatch,tmp_path):
+    workspace=Workspace.create(tmp_path,"effects")
+    scenes=[{"narration":"Ocean", "visual_keyword":"ocean", "cutaway_keyword":"waves"}]*10
+    records=[{} for _ in scenes]
+    clip=broll.Clip("pexels","2",credit()["page_url"],"Creator","waves","https://private.test/2",1280,720)
+    search=Mock(side_effect=lambda *args:[clip,replace(clip,video_id=str(search.call_count+2),page_url=f"https://www.pexels.com/video/{search.call_count+2}/")])
+    monkeypatch.setattr(broll,"stock_providers",lambda settings:(("fake",search),("",search)))
+    monkeypatch.setattr(broll,"download",lambda url,path:path.write_bytes(b"video"))
+    monkeypatch.setattr("pipeline.effects.probe",lambda path:{"streams":[{"codec_type":"video","width":1280,"height":720}]})
+    used={("pexels","2")}
+    source_cutaways({"scenes":scenes},Settings(effects_mode="subtle",target_duration=60),workspace,records,used)
+    assert search.call_count==4
+    assert [i for i,item in enumerate(records,1) if "cutaway" in item]==[1,3,5,7]
+    assert len({item["cutaway"]["video_id"] for item in records if "cutaway" in item})==4
+    assert all("download_url" not in item.get("cutaway",{}) for item in records)
+    search.side_effect=ConnectionError("provider offline")
+    records=[{} for _ in scenes]
+    source_cutaways({"scenes":scenes},Settings(effects_mode="subtle"),workspace,records,set())
+    assert not any("cutaway" in item for item in records)
+
+
+def test_failed_cutaway_download_keeps_main(monkeypatch,tmp_path):
+    workspace=Workspace.create(tmp_path,"effects")
+    workspace.clip(1).write_bytes(b"main")
+    clip=broll.Clip("pexels","2",credit()["page_url"],"Creator","waves","https://private.test/2",1280,720)
+    monkeypatch.setattr(broll,"stock_providers",lambda settings:(("fake",lambda *args:[clip]),))
+    monkeypatch.setattr(broll,"download",Mock(side_effect=OSError("download failed")))
+    records=[{}]
+    source_cutaways({"scenes":[{"visual_keyword":"ocean"}]},Settings(effects_mode="subtle"),workspace,records,set())
+    assert records==[{}] and workspace.clip(1).read_bytes()==b"main"
+    assert not cutaway_path(workspace,1).exists()
+
+
+def test_effects_resume_requires_matching_inputs_and_recorded_media(tmp_path):
+    workspace=Workspace.create(tmp_path,"effects")
+    script={"title":"Ocean","scenes":[{"narration":"Ocean waves","visual_keyword":"ocean"}]}
+    write_json(workspace.script,script)
+    workspace.clip(1).touch()
+    write_json(workspace.sources,[{"scene_index":1}])
+    plain=Settings(language="en")
+    subtle=replace(plain,effects_mode="subtle")
+    assert workspace.done("broll",render_options=render_fingerprint(plain))
+    assert not workspace.done("broll",render_options=render_fingerprint(subtle))
+    write_json(workspace.path("broll_inputs.json"),broll_inputs(script,subtle))
+    assert workspace.done("broll",render_options=render_fingerprint(subtle))
+    write_json(workspace.sources,[{"scene_index":1,"cutaway":credit()}])
+    assert not workspace.done("broll",render_options=render_fingerprint(subtle))
+    cutaway_path(workspace,1).touch()
+    assert workspace.done("broll",render_options=render_fingerprint(subtle))
+    assert not workspace.done("broll",render_options=render_fingerprint(plain))
+    no_captions=replace(subtle,subtitles_enabled=False)
+    assert render_fingerprint(no_captions)!=render_fingerprint(replace(no_captions,sub_font="Custom Font"))
+
+
+@pytest.mark.parametrize("rate",[24,25,30,60])
+def test_motion_fade_cutaway_commands_preserve_duration(rate):
+    settings=Settings(effects_mode="subtle",frame_rate=rate)
+    args=scene_command("main.mp4","cut.mp4","out.mp4",5,settings,3,"render/key_03.ass")
+    graph=args[args.index("-filter_complex")+1]
+    assert f"fps={rate}" in graph and "d=1" in graph
+    assert "overlay=" in graph and "trim=duration=1.500000" in graph
+    assert "fade=t=out:st=4.820000" in graph and "ass=render/key_03.ass" in graph
+    assert args[args.index("-t")+1]=="5"
+    assert len({motion_filter((1280,720),rate,5,index) for index in range(1,5)})==4
+    short=scene_command("a","b","c",2,settings,1)
+    assert "overlay=" not in short[short.index("-filter_complex")+1]
+
+
+def test_bangla_key_text_is_literal_and_avoids_top_captions(tmp_path):
+    workspace=Workspace.create(tmp_path,"effects")
+    settings=Settings(effects_mode="subtle",language="bn",sub_position="top")
+    name=write_key_text({"key_text":"সমুদ্রের ঢেউ {\\pos(0,0)}"},1,5,settings,workspace)
+    text=workspace.path(name).read_text(encoding="utf-8")
+    assert "সমুদ্রের" in text and "Noto Sans Bengali" in text
+    assert r"\fad(150,200)" in text and r"\move(960,768,960,756,0,250)" in text
+    assert r"{\pos(0,0)}" not in text

@@ -6,7 +6,18 @@ import shutil
 import sys
 
 from .broll import source_broll
-from .config import FRAME_RATES, SecretFilter, Settings, redact
+from .config import (
+    CANVAS_FORMATS,
+    FRAME_RATES,
+    SUB_HIGHLIGHT_COLORS,
+    SUB_POSITIONS,
+    SUB_SIZES,
+    SUB_STYLES,
+    SUB_TEXT_COLORS,
+    SecretFilter,
+    Settings,
+    redact,
+)
 from .media import ffmpeg_available, ffprobe_available, has_subtitles_filter
 from .paths import PROJECT_ROOT
 from .render import render_fingerprint, render_video
@@ -25,11 +36,21 @@ logger = logging.getLogger(__name__)
 STEPS = ("script", "broll", "voiceover", "subtitles", "render")
 
 
+def caption_words(value):
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("subtitle words must be an integer from 1 to 8") from None
+    if not 1 <= number <= 8:
+        raise argparse.ArgumentTypeError("subtitle words must be between 1 and 8")
+    return number
+
+
 def parser():
     result = argparse.ArgumentParser(description="Turn a topic into a narrated, captioned faceless video.")
     result.add_argument("topic", nargs="?")
     result.add_argument("--duration", type=float, help="Target narration duration in seconds")
-    result.add_argument("--format", choices=("landscape", "vertical"))
+    result.add_argument("--format", choices=tuple(CANVAS_FORMATS))
     result.add_argument("--resolution", choices=("720p", "1080p", "1440p"),
                         help="Output resolution (default: 1080p)")
     result.add_argument("--fps", type=int, choices=FRAME_RATES, dest="frame_rate",
@@ -38,6 +59,8 @@ def parser():
     result.add_argument("--voice")
     result.add_argument("--elevenlabs-voice", help="ElevenLabs voice ID")
     result.add_argument("--language")
+    result.add_argument("--effects", choices=("off", "subtle"), dest="effects_mode",
+                        help="Automatic editorial effects (default: EFFECTS_MODE or off)")
     result.add_argument("--stock-search-mode", choices=("standard","intelligent"))
     result.add_argument("--stock-search-model")
     result.add_argument("--stock-max-queries", type=int)
@@ -55,6 +78,20 @@ def parser():
     captions = result.add_mutually_exclusive_group()
     captions.add_argument("--subtitles", action="store_true", dest="subtitles_enabled", default=None)
     captions.add_argument("--no-subtitles", action="store_false", dest="subtitles_enabled", default=None, help="Skip transcription and render without subtitles")
+    result.add_argument("--subtitle-style", choices=tuple(SUB_STYLES),
+                        help="Caption style (default: SUB_STYLE or outline)")
+    result.add_argument("--subtitle-position", choices=tuple(SUB_POSITIONS),
+                        help="Caption position (default: SUB_POSITION or bottom)")
+    result.add_argument("--subtitle-size", choices=tuple(SUB_SIZES),
+                        help="Caption size preset (overrides SUB_FONT_SIZE)")
+    result.add_argument("--subtitle-color", choices=tuple(SUB_TEXT_COLORS),
+                        dest="sub_text_color", help="Caption text colour preset")
+    result.add_argument("--subtitle-highlight-color", choices=tuple(SUB_HIGHLIGHT_COLORS),
+                        help="Highlight colour for the highlight style")
+    result.add_argument("--subtitle-words", type=caption_words,
+                        help="Words per caption from 1 to 8 (overrides SUB_MAX_WORDS)")
+    result.add_argument("--no-burn-subtitles", action="store_false", dest="burn_subtitles",
+                        default=None, help="Deliver captions as an SRT without burning them into the video")
     result.add_argument("--resume", type=Path, help="Reuse a previous run workspace")
     result.add_argument("--cleanup", action="store_true", help="Remove intermediates after success")
     return result
@@ -62,6 +99,7 @@ def parser():
 
 def settings_overrides(args):
     return {"target_duration": args.duration, "video_format": args.format,
+            "effects_mode": args.effects_mode,
             "stock_search_mode":args.stock_search_mode, "stock_search_model":args.stock_search_model,
             "stock_max_queries":args.stock_max_queries, "stock_max_candidates":args.stock_max_candidates,
             "stock_min_short_side":args.stock_min_short_side,
@@ -72,7 +110,14 @@ def settings_overrides(args):
             "voiceover_enabled": args.voiceover_enabled,
             "bgm_file": str(args.bgm.resolve()) if args.bgm else ("" if args.random_bgm else None),
             "bgm_disabled": False if args.bgm or args.random_bgm else args.no_bgm,
-            "subtitles_enabled": args.subtitles_enabled}
+            "subtitles_enabled": args.subtitles_enabled,
+            "sub_style": args.subtitle_style,
+            "sub_position": args.subtitle_position,
+            "sub_size": args.subtitle_size,
+            "sub_text_color": args.sub_text_color,
+            "sub_highlight_color": args.subtitle_highlight_color,
+            "sub_max_words": args.subtitle_words,
+            "burn_subtitles": args.burn_subtitles}
 
 
 def preflight(settings, workspace=None, resume=False, output_dir=None, project_root=None):
@@ -85,8 +130,9 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         )
     if needed("script") and not settings.deepseek_api_key:
         problems.append("DEEPSEEK_API_KEY is required")
-    if needed("broll") and not settings.pexels_api_key and not settings.pixabay_api_key:
-        problems.append("PEXELS_API_KEY or PIXABAY_API_KEY is required")
+    if (needed("broll") and not settings.pexels_api_key
+            and not settings.pixabay_api_key and not settings.unsplash_access_key):
+        problems.append("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     if needed("broll") and settings.stock_search_mode == "intelligent":
         from .stock_embeddings import embedding_ready
         if not settings.deepseek_api_key:
@@ -110,9 +156,9 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
             )
     if not ffmpeg_available():
         problems.append("FFmpeg must be installed and available on PATH")
-    elif settings.subtitles_enabled and not has_subtitles_filter():
+    elif (settings.subtitles_enabled or settings.effects_mode == "subtle") and not has_subtitles_filter():
         problems.append("FFmpeg must include the subtitles filter (libass)")
-    if settings.language == "bn" and settings.subtitles_enabled:
+    if settings.language == "bn" and (settings.subtitles_enabled or settings.effects_mode == "subtle"):
         root = Path(project_root) if project_root is not None else (
             workspace.root.parents[2] if workspace is not None else PROJECT_ROOT
         )

@@ -47,7 +47,7 @@ def test_arguments_override_settings(tmp_path):
     settings = Settings.load(tmp_path / "none", cli.settings_overrides(args), {})
     assert settings.target_duration == 45 and settings.resolution == (1440,2560)
     assert settings.tts_provider == "elevenlabs" and settings.elevenlabs_voice_id == "voice-abc"
-    assert settings.tts_voice == "en-GB-RyanNeural" and settings.language == "Bangla"
+    assert settings.tts_voice == "en-GB-RyanNeural" and settings.language == "bn"
     assert Path(settings.bgm_file).is_absolute()
 
 
@@ -56,6 +56,7 @@ def test_arguments_override_settings(tmp_path):
     ["black holes", "--format", "vertical", "--duration", "45"],
     ["ocean currents", "--voice", "en-GB-RyanNeural", "--language", "English", "--bgm", "assets/bgm/music.wav"],
     ["black holes", "--resolution", "720p"],
+    ["ocean currents", "--format", "cinema", "--resolution", "1080p"],
     ["--resume", "assets/temp/20261201-153000_how-volcanoes-form"],
     ["--resume", "assets/temp/20261201-153000_black-holes", "--format", "vertical", "--duration", "45"],
     ["how volcanoes form", "--cleanup"],
@@ -64,13 +65,66 @@ def test_documented_usage_parses(argv):
     assert cli.parser().parse_args(argv)
 
 
+@pytest.mark.parametrize("video_format", ["landscape", "vertical", "square", "portrait", "cinema"])
+def test_format_accepts_every_canvas(video_format):
+    args = cli.parser().parse_args(["topic", "--format", video_format])
+    assert cli.settings_overrides(args)["video_format"] == video_format
+
+
+def test_format_rejects_unknown_canvas():
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["topic", "--format", "wide"])
+
+
+def test_caption_flags_override_settings(tmp_path):
+    args = cli.parser().parse_args([
+        "topic", "--subtitle-style", "highlight", "--subtitle-position", "middle",
+        "--subtitle-size", "large", "--subtitle-color", "yellow",
+        "--subtitle-highlight-color", "cyan", "--subtitle-words", "2",
+        "--no-burn-subtitles",
+    ])
+    settings = Settings.load(tmp_path / "missing.env", cli.settings_overrides(args), {})
+    assert settings.sub_style == "highlight"
+    assert settings.sub_position == "middle"
+    assert settings.sub_size == "large"
+    assert settings.sub_text_color == "yellow"
+    assert settings.sub_highlight_color == "cyan"
+    assert settings.sub_max_words == 2
+    assert settings.burn_subtitles is False
+
+
+def test_caption_flags_fall_back_to_dotenv(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "SUB_STYLE=box\nSUB_POSITION=top\nSUB_SIZE=small\nSUB_TEXT_COLOR=yellow\n"
+        "SUB_HIGHLIGHT_COLOR=green\nSUB_MAX_WORDS=4\nBURN_SUBTITLES=false\n",
+        encoding="utf-8",
+    )
+    args = cli.parser().parse_args(["topic"])
+    settings = Settings.load(env_file, cli.settings_overrides(args), {})
+    assert settings.sub_style == "box"
+    assert settings.sub_position == "top"
+    assert settings.sub_size == "small"
+    assert settings.sub_text_color == "yellow"
+    assert settings.sub_highlight_color == "green"
+    assert settings.sub_max_words == 4
+    assert settings.burn_subtitles is False
+
+
+@pytest.mark.parametrize("words", ["0", "9", "many"])
+def test_caption_words_flag_rejects_out_of_range_values(words):
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["topic", "--subtitle-words", words])
+
+
 def test_preflight_collects_all_problems(monkeypatch):
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: False)
     monkeypatch.setattr(cli, "ffprobe_available", lambda: False)
     with pytest.raises(RuntimeError) as error:
         cli.preflight(Settings())
     message = str(error.value)
-    assert all(word in message for word in ("DEEPSEEK_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY", "FFmpeg", "ffprobe"))
+    assert all(word in message for word in ("DEEPSEEK_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY",
+                                            "UNSPLASH_ACCESS_KEY", "FFmpeg", "ffprobe"))
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
     monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
     monkeypatch.setattr(cli, "has_subtitles_filter", lambda: False)
@@ -79,6 +133,14 @@ def test_preflight_collects_all_problems(monkeypatch):
     monkeypatch.setattr(cli, "has_subtitles_filter", lambda: True)
     with pytest.raises(RuntimeError, match="ELEVENLABS_API_KEY"):
         cli.preflight(Settings(deepseek_api_key="fake", pexels_api_key="fake", tts_provider="elevenlabs"))
+
+
+def test_preflight_accepts_unsplash_as_the_only_stock_provider(monkeypatch):
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    monkeypatch.setattr(cli, "has_subtitles_filter", lambda: True)
+    monkeypatch.setattr(cli, "has_bengali_glyph", lambda *_: True)
+    cli.preflight(Settings(deepseek_api_key="fake", unsplash_access_key="unsplash-test-access"))
 
 
 def ready_workspace(root):
@@ -127,6 +189,7 @@ def test_cleanup_only_after_success_and_within_temp_base(monkeypatch, tmp_path):
     output = ws.output_path(tmp_path / "output")
     output.parent.mkdir()
     output.touch()
+    ws.output_srt(tmp_path / "output").touch()
     assert cli.run_pipeline(None, Settings(), ws, tmp_path, resume=True, cleanup=True) == 0
     assert not ws.root.exists() and output.exists()
     external = Workspace.create(tmp_path / "external", "topic")
@@ -149,7 +212,21 @@ def test_resume_preflight_does_not_require_unused_provider_credentials(monkeypat
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
     monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
     monkeypatch.setattr(cli, "has_subtitles_filter", lambda: True)
-    cli.preflight(Settings(), ws, True, tmp_path / "output")
+    cli.preflight(Settings(language="en"), ws, True, tmp_path / "output")
+
+
+def test_preflight_requires_bengali_font_for_bangla_subtitles(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    monkeypatch.setattr(cli, "has_subtitles_filter", lambda: True)
+    monkeypatch.setattr(cli, "has_bengali_glyph", lambda _: False)
+    settings = Settings(deepseek_api_key="fake", pexels_api_key="fake")
+
+    with pytest.raises(RuntimeError, match="assets/fonts"):
+        cli.preflight(settings, project_root=tmp_path)
+
+    monkeypatch.setattr(cli, "has_bengali_glyph", lambda _: True)
+    cli.preflight(settings, project_root=tmp_path)
 
 
 def test_preflight_without_voiceover_skips_tts_and_subtitle_requirements(monkeypatch):
@@ -231,6 +308,7 @@ def test_resume_invalidates_render_on_mode_changes_and_reuses_media(monkeypatch,
     output = ws.output_path(tmp_path / "output")
     output.parent.mkdir(parents=True)
     output.touch()
+    ws.output_srt(tmp_path / "output").touch()
     narrated_settings = Settings()
     silent_settings = Settings(voiceover_enabled=False)
     ws.set_render_fingerprint(cli.render_fingerprint(narrated_settings))
@@ -308,6 +386,7 @@ def _old_finished_workspace(root, topic="Old run"):
     output_dir.mkdir(parents=True, exist_ok=True)
     video = workspace.output_path(output_dir)
     video.touch()
+    workspace.output_srt(output_dir).touch()
     old_mtime = (datetime.now(timezone.utc) - timedelta(days=30)).timestamp()
     os.utime(video, (old_mtime, old_mtime))
     return workspace

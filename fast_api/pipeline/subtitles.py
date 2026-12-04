@@ -1,11 +1,11 @@
 """Word timestamps to short, non-overlapping SubRip cues."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 
 from .media import probe_duration
 from .languages import resolve
-from .workspace import atomic_write
+from .workspace import atomic_write, write_json
 
 
 @dataclass
@@ -13,11 +13,11 @@ class Cue:
     start: float
     end: float
     text: str
+    tokens: list[tuple[str, float, float]] = field(default_factory=list)
 
 
-def chunk_words(words, max_words=6, max_duration=3.0, audio_duration=math.inf):
-    if max_words < 1 or max_duration <= 0:
-        raise ValueError("Cue word and duration limits must be positive")
+def filtered_words(words):
+    """Return usable word intervals, splitting any multi-word timestamps."""
     tokens = []
     for word in words:
         pieces = str(word.get("word", "")).split()
@@ -27,14 +27,25 @@ def chunk_words(words, max_words=6, max_duration=3.0, audio_duration=math.inf):
         if not math.isfinite(start) or not math.isfinite(end) or end <= start:
             continue
         for index, piece in enumerate(pieces):
-            tokens.append((piece, start + (end - start) * index / len(pieces),
-                           start + (end - start) * (index + 1) / len(pieces)))
+            tokens.append({
+                "word": piece,
+                "start": start + (end - start) * index / len(pieces),
+                "end": start + (end - start) * (index + 1) / len(pieces),
+            })
+    return sorted(tokens, key=lambda token: (token["start"], token["end"]))
+
+
+def chunk_words(words, max_words=6, max_duration=3.0, audio_duration=math.inf):
+    if max_words < 1 or max_duration <= 0:
+        raise ValueError("Cue word and duration limits must be positive")
+    tokens = [(word["word"], word["start"], word["end"]) for word in filtered_words(words)]
     cues, current = [], []
     previous_end = 0.0
 
     def flush():
         if current:
-            cues.append(Cue(current[0][1], current[-1][2], " ".join(t[0] for t in current)))
+            cues.append(Cue(current[0][1], current[-1][2], " ".join(t[0] for t in current),
+                            list(current)))
             current.clear()
 
     for text, start, end in tokens:
@@ -85,10 +96,13 @@ def transcribe(settings, workspace):
     result = model.transcribe(
         str(workspace.voiceover), language=language.whisper, word_timestamps=True
     )
-    words = [word for segment in result["segments"] for word in segment.get("words", [])]
+    words = filtered_words(
+        word for segment in result["segments"] for word in segment.get("words", [])
+    )
     cues = chunk_words(words, max_words=settings.sub_max_words,
                        audio_duration=probe_duration(workspace.voiceover))
     if not cues:
         raise ValueError("Whisper returned no usable word timestamps")
     write_srt(workspace.subtitles, cues)
+    write_json(workspace.words, {"max_words": settings.sub_max_words, "words": words})
     return cues

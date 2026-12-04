@@ -36,6 +36,9 @@ def validate_script(data, target_words=None, scene_range=None):
         for field in ("narration", "visual_keyword"):
             if not isinstance(scene.get(field), str) or not scene[field].strip():
                 errors.append(f"scenes[{i}].{field}: expected non-empty text")
+        for field in ("key_text", "cutaway_keyword"):
+            if field in scene and (not isinstance(scene[field], str) or not 1 <= len(scene[field].strip()) <= 60):
+                errors.append(f"scenes[{i}].{field}: expected 1 to 60 characters")
     if scene_range and not errors:
         low, high = scene_range
         if not low <= len(scenes) <= high:
@@ -80,6 +83,13 @@ def generate_script(topic, settings, workspace, client=None):
         'that depicts its narration beat and works for stock-footage search; avoid generic or repeated keywords. '
         'Each scene must have narration and a visual keyword. Do not include stage directions in narration.')},
         {"role": "user", "content": topic}]
+    if settings.effects_mode == "subtle":
+        messages[0]["content"] += (
+            ' For each scene also include "key_text": a short key phrase of at most 60 characters '
+            'in the narration language, taken from the narration without adding claims; and '
+            '"cutaway_keyword": a related, concrete 1–3 word English supporting-detail stock-video '
+            'search phrase of at most 60 characters. Keep both separate from spoken narration.'
+        )
     errors = []
     for attempt in range(settings.script_attempts):
         response = client.chat.completions.create(model=settings.deepseek_model,

@@ -13,7 +13,7 @@
 ## 3. Callers
 
 - [x] 3.1 Call cleanup in `pipeline/cli.py` `main()` after settings load and before creating or resuming the workspace, skipping the resumed workspace, with errors logged as warnings; tests: an eligible old run is pruned when a new run starts, a cleanup exception doesn't fail the run, resuming a pruned run skips every step with no stage called; verify `pytest tests/test_cli.py` passes
-- [ ] 3.2 Start a retention thread in the FastAPI lifespan (`fast_api/app/main.py`): run once at startup, then every 24 h, stop on shutdown, warnings only; tests with a short interval injected for: runs at startup, runs again, stops cleanly, and a pruned CLI run is listed as `succeeded` with all steps done; verify `pytest tests/api` passes
+- [x] 3.2 Start a retention thread in the FastAPI lifespan (`fast_api/app/main.py`): run once at startup, then every 24 h, stop on shutdown, warnings only; tests with a short interval injected for: runs at startup, runs again, stops cleanly, and a pruned CLI run is listed as `succeeded` with all steps done; verify `pytest tests/api` passes
 
 ## 4. Docs and verification
 

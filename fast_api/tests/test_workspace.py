@@ -12,7 +12,7 @@ from pipeline.workspace import Workspace, atomic_output, atomic_write, read_json
 
 def test_slugify_and_workspace_layout(tmp_path):
     assert slugify("How Volcanoes Form!!") == "how-volcanoes-form"
-    assert slugify("   ") == "video"
+    assert slugify("   ") == ""  # Workspace.create falls back to a unique run id
 
     now = datetime(2026, 12, 1, 15, 30, 0)
     ws = Workspace.create(tmp_path, "How Volcanoes Form!", now=now)
@@ -82,6 +82,8 @@ def test_atomic_write_and_done_checks(tmp_path):
     assert ws.done("render", out_dir)
     narrated = render_fingerprint(Settings())
     silent = render_fingerprint(Settings(voiceover_enabled=False))
+    assert not ws.done("render", out_dir, narrated)
+    ws.output_srt(out_dir).touch()
     assert ws.done("render", out_dir, narrated)
     assert not ws.done("render", out_dir, silent)
     ws.set_render_fingerprint(silent)

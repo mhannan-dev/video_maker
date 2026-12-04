@@ -41,3 +41,4 @@ export const activeRefresh=(value?:Job|Job[])=>{
   return jobs.some(job=>job.status==="queued"||job.status==="running")?2000:0;
 };
 export const videoUrl=(id:string,download=false)=>`/api/jobs/${encodeURIComponent(id)}/video${download?"?download=1":""}`;
+export const subtitleUrl=(id:string)=>`/api/jobs/${encodeURIComponent(id)}/subtitles`;

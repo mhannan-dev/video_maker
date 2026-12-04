@@ -134,6 +134,33 @@ def test_intelligent_download_fallback_reuses_ranked_pool(tmp_path,monkeypatch):
     assert "PRIVATE" not in ws.sources.read_text()
 
 
+def test_intelligent_uses_unsplash_only_when_no_video_candidates(tmp_path,monkeypatch):
+    ws = Workspace.create(tmp_path,"scene")
+    monkeypatch.setattr(search,"plan_scene",Mock(return_value={"context":"ocean","queries":["ocean"]}))
+    monkeypatch.setattr(broll,"search_pexels",Mock(return_value=[]))
+    monkeypatch.setattr(broll,"search_pixabay",Mock(return_value=[]))
+    unsplash = Mock(return_value=[clip(9,"unsplash",description="ocean photo",width=4000,height=3000)])
+    monkeypatch.setattr(broll,"search_unsplash",unsplash)
+    settings = Settings(stock_search_mode="intelligent",pexels_api_key="p",
+                        pixabay_api_key="q",unsplash_access_key="u")
+    result = search.intelligent_candidates({"narration":"ocean"},1,settings,ws,set(),embedder=FakeEmbedder())
+    assert [c.provider for c in result] == ["unsplash"] and unsplash.call_count == 1
+
+
+def test_intelligent_available_video_never_queries_unsplash(tmp_path,monkeypatch):
+    ws = Workspace.create(tmp_path,"scene")
+    monkeypatch.setattr(search,"plan_scene",Mock(return_value={"context":"ocean","queries":["ocean"]}))
+    monkeypatch.setattr(broll,"search_pexels",Mock(return_value=[clip(1)]))
+    monkeypatch.setattr(broll,"search_pixabay",Mock(return_value=[]))
+    unsplash = Mock()
+    monkeypatch.setattr(broll,"search_unsplash",unsplash)
+    result = search.intelligent_candidates({"narration":"ocean"},1,
+        Settings(stock_search_mode="intelligent",pexels_api_key="p",unsplash_access_key="u"),
+        ws,set(),embedder=FakeEmbedder())
+    assert result[0].provider == "pexels"
+    unsplash.assert_not_called()
+
+
 def test_mode_change_invalidates_broll_and_settings_are_explicit(tmp_path):
     ws = Workspace.create(tmp_path,"scene")
     script = {"scenes":[{"narration":"ocean","visual_keyword":"ocean"}]}

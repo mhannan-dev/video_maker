@@ -36,6 +36,61 @@ def test_invalid_voiceover_enabled_raises():
         Settings.load(None, environ={"VOICEOVER_ENABLED": "sometimes"})
 
 
+def test_caption_defaults_reproduce_previous_look():
+    settings = Settings()
+    assert settings.sub_style == "outline"
+    assert settings.sub_position == "bottom"
+    assert settings.sub_size == ""
+    assert settings.sub_text_color == ""
+    assert settings.sub_highlight_color == "yellow"
+    assert settings.burn_subtitles is True
+    assert settings.sub_max_words == 6
+
+
+@pytest.mark.parametrize("style", ["outline", "box", "highlight"])
+@pytest.mark.parametrize("position", ["bottom", "middle", "top"])
+@pytest.mark.parametrize("size", ["", "small", "medium", "large"])
+@pytest.mark.parametrize("color", ["", "white", "yellow"])
+@pytest.mark.parametrize("highlight", ["yellow", "green", "cyan"])
+def test_all_caption_options_are_accepted(style, position, size, color, highlight):
+    settings = Settings(
+        sub_style=style,
+        sub_position=position,
+        sub_size=size,
+        sub_text_color=color,
+        sub_highlight_color=highlight,
+    )
+    assert settings.sub_style == style
+    assert settings.sub_position == position
+    assert settings.sub_size == size
+    assert settings.sub_text_color == color
+    assert settings.sub_highlight_color == highlight
+
+
+@pytest.mark.parametrize(
+    "field,value,name",
+    [
+        ("sub_style", "neon", "SUB_STYLE"),
+        ("sub_position", "left", "SUB_POSITION"),
+        ("sub_size", "huge", "SUB_SIZE"),
+        ("sub_text_color", "red", "SUB_TEXT_COLOR"),
+        ("sub_highlight_color", "pink", "SUB_HIGHLIGHT_COLOR"),
+        ("sub_max_words", 9, "SUB_MAX_WORDS"),
+        ("sub_max_words", 0, "SUB_MAX_WORDS"),
+    ],
+)
+def test_invalid_caption_options_name_the_setting(field, value, name):
+    with pytest.raises(ValueError, match=name):
+        Settings(**{field: value})
+
+
+def test_burn_subtitles_environment_and_cli_override():
+    assert Settings.load(None, environ={"BURN_SUBTITLES": "false"}).burn_subtitles is False
+    assert Settings.load(None, {"burn_subtitles": True}, {"BURN_SUBTITLES": "false"}).burn_subtitles is True
+    with pytest.raises(ValueError, match="BURN_SUBTITLES must be true or false"):
+        Settings.load(None, environ={"BURN_SUBTITLES": "sometimes"})
+
+
 def test_defaults_and_resolution(tmp_path):
     settings = Settings.load(tmp_path / "missing.env", {}, {})
     assert settings == Settings()
@@ -43,18 +98,43 @@ def test_defaults_and_resolution(tmp_path):
     assert settings.tts_voice == "bn-BD-NabanitaNeural"
     assert settings.subtitle_font == "Noto Sans Bengali"
     assert settings.voiceover_enabled is True
+    assert settings.video_format == "landscape"
     assert settings.resolution == (1920, 1080)
-    assert Settings(video_format="vertical").resolution == (1080, 1920)
-    assert Settings(output_resolution="720p").resolution == (1280, 720)
-    assert Settings(output_resolution="1440p").resolution == (2560, 1440)
-    assert Settings(video_format="vertical", output_resolution="720p").resolution == (720, 1280)
-    assert Settings(video_format="vertical", output_resolution="1440p").resolution == (1440, 2560)
+
+
+@pytest.mark.parametrize("video_format", ["landscape", "vertical", "square", "portrait", "cinema"])
+def test_all_canvas_formats_are_accepted(video_format):
+    assert Settings(video_format=video_format).video_format == video_format
+
+
+@pytest.mark.parametrize(
+    "video_format,resolution,expected",
+    [
+        (video_format, resolution, expected)
+        for video_format, by_resolution in {
+            "landscape": {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440)},
+            "vertical": {"720p": (720, 1280), "1080p": (1080, 1920), "1440p": (1440, 2560)},
+            "square": {"720p": (720, 720), "1080p": (1080, 1080), "1440p": (1440, 1440)},
+            "portrait": {"720p": (720, 900), "1080p": (1080, 1350), "1440p": (1440, 1800)},
+            "cinema": {"720p": (1680, 720), "1080p": (2520, 1080), "1440p": (3360, 1440)},
+        }.items()
+        for resolution, expected in by_resolution.items()
+    ],
+)
+def test_canvas_dimensions_use_short_edge_and_even_long_edge(video_format, resolution, expected):
+    assert Settings(video_format=video_format, output_resolution=resolution).resolution == expected
 
 
 def test_language_and_voice_defaults_follow_language_and_locale(tmp_path):
     assert Settings(language="English").tts_voice == "en-US-AriaNeural"
     assert Settings(language="en", tts_voice="en-GB-RyanNeural").tts_voice == "en-GB-RyanNeural"
-    assert Settings(language="bn", tts_voice="en-US-AriaNeural").tts_voice == "bn-BD-NabanitaNeural"
+    # A configured TTS_VOICE is only the default for its own language.
+    configured = Settings.load(None, {"language": "bn"}, {"TTS_VOICE": "en-US-AriaNeural"})
+    assert configured.tts_voice == "bn-BD-NabanitaNeural"
+    assert Settings.load(None, {"language": "en"}, {"TTS_VOICE": "en-GB-RyanNeural"}).tts_voice == "en-GB-RyanNeural"
+    # An explicitly requested voice is kept, so preflight can reject the mismatch.
+    explicit = Settings.load(None, {"language": "bn", "tts_voice": "en-US-AriaNeural"}, {})
+    assert explicit.tts_voice == "en-US-AriaNeural"
     assert Settings(language="bn", sub_font="Custom Font").subtitle_font == "Custom Font"
     assert Settings(language="bn", sub_font_bn="Bangla Font").subtitle_font == "Bangla Font"
 
@@ -139,11 +219,28 @@ def test_invalid_values_raise():
     with pytest.raises(ValueError, match="TARGET_DURATION"):
         Settings.load(None, None, {"TARGET_DURATION": "bad"})
     with pytest.raises(ValueError, match="VIDEO_FORMAT"):
-        Settings(video_format="square")
+        Settings(video_format="wide")
     with pytest.raises(ValueError, match="OUTPUT_RESOLUTION"):
         Settings(output_resolution="4k")
     with pytest.raises(ValueError, match="TTS_PROVIDER"):
         Settings(tts_provider="polly")
+
+
+def test_unsplash_keys_load_and_are_redacted(tmp_path):
+    assert Settings().unsplash_access_key == ""
+    assert Settings().unsplash_secret_key == ""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "UNSPLASH_ACCESS_KEY=unsplash-access-dotenv-123456\n"
+        "UNSPLASH_SECRET_KEY=unsplash-secret-dotenv-654321\n",
+        encoding="utf-8",
+    )
+    settings = Settings.load(env_file, {}, {"UNSPLASH_ACCESS_KEY": "unsplash-access-environ-abcdef"})
+    assert settings.unsplash_access_key == "unsplash-access-environ-abcdef"
+    assert settings.unsplash_secret_key == "unsplash-secret-dotenv-654321"
+    assert redact(
+        "request unsplash-access-environ-abcdef and unsplash-secret-dotenv-654321"
+    ) == "request [REDACTED] and [REDACTED]"
 
 
 def test_elevenlabs_alias_and_redaction(tmp_path):

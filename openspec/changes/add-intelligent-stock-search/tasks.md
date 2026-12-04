@@ -9,10 +9,10 @@
 - [x] 2.2 Expose readiness and owned source ranking metadata without schema changes; verify API shape, tenant isolation, missing setup and no secret/signed-URL leakage; document additive contract.
 
 ## 3. Studio
-- [ ] 3.1 Add intelligent/standard selection, readiness copy, job mode and source explanations; verify payloads, legacy fallback, scores and setup states with component tests and browser flow.
+- [x] 3.1 Add intelligent/standard selection, readiness copy, job mode and source explanations; verify payloads, legacy fallback, scores and setup states with component tests and browser flow.
 
 ## 4. Integration verification
-- [ ] 4.1 Run full pytest, web test/lint/build, relevant Playwright and targeted/all strict OpenSpec validation. Run local embedding/FFmpeg integration checks if available, report unavailable/live-provider acceptance honestly.
+- [x] 4.1 Run full pytest, web test/lint/build, relevant Playwright and targeted/all strict OpenSpec validation. Run local embedding/FFmpeg integration checks if available, report unavailable/live-provider acceptance honestly.
 
 ## Workflow follow-up
 - No archive or commit without the user's explicit request. Frozen backends remain untouched.

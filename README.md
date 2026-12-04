@@ -281,6 +281,7 @@ Or call the CLI directly from the repository root:
 ```powershell
 python fast_api/main.py "how volcanoes form"
 python fast_api/main.py "black holes" --format vertical --duration 45
+python fast_api/main.py "ocean currents" --format cinema --resolution 1080p
 python fast_api/main.py "ocean currents" --voice en-GB-RyanNeural --language English --bgm assets/bgm/music.wav
 python fast_api/main.py --resume "assets/temp/20261201-153000_how-volcanoes-form"
 python fast_api/main.py --resume "assets/temp/20261201-153000_black-holes" --format vertical --duration 45
@@ -295,11 +296,15 @@ workspace. Topic is optional only with `--resume`. Keep the original format,
 language, voice and other relevant options when resuming: completed stages are
 reused by file existence, rather than regenerated when options change.
 
-The web studio lets you choose **HD (720p)**, **Full HD (1080p)** or **2K (1440p)** for landscape and
-vertical videos. Higher resolution takes longer to render and creates a larger
-file. The CLI keeps its existing 1920×1080 landscape default (vertical:
-1080×1920) at the chosen frame rate (default 30 fps); set `OUTPUT_RESOLUTION=720p` or `OUTPUT_RESOLUTION=1440p` in `.env`,
-or pass `--resolution 720p`, `--resolution 1080p`, or `--resolution 1440p`.
+The web studio offers five canvases: **landscape** (16:9), **vertical** (9:16),
+**square** (1:1), **portrait** (4:5) and **cinema** (21:9). The resolution preset
+is the short edge, so 1080p means 1920×1080, 1080×1920, 1080×1080, 1080×1350 or
+2520×1080 respectively; the long edge is rounded to an even pixel count. Higher
+resolution takes longer to render and creates a larger file. Set `VIDEO_FORMAT`,
+pass `--format landscape|vertical|square|portrait|cinema`, or pick a canvas on the
+New video form. Landscape keeps the 1920×1080 CLI default. Set
+`OUTPUT_RESOLUTION=720p` or `OUTPUT_RESOLUTION=1440p` in `.env`, or pass
+`--resolution 720p`, `--resolution 1080p`, or `--resolution 1440p`.
 
 **Frame rate.** Choose **24**, **25**, **30** (default) or **60** fps: set `FRAME_RATE=25` in
 `.env`, pass `--fps 60` to the CLI, or pick "Frame rate" on the New video form. Every

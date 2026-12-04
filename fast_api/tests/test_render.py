@@ -10,7 +10,10 @@ def test_disabled_music_ignores_even_missing_explicit_track(tmp_path):
     assert render.select_bgm(tmp_path, tmp_path / "missing.mp3", disabled=True) is None
 
 
-@pytest.mark.parametrize("format,resolution", [("landscape", (1920,1080)), ("vertical", (1080,1920))])
+@pytest.mark.parametrize("format,resolution", [
+    ("landscape", (1920,1080)), ("vertical", (1080,1920)), ("square", (1080,1080)),
+    ("portrait", (1080,1350)), ("cinema", (2520,1080)),
+])
 def test_normalise_loop_crop_and_audio_removal(format, resolution):
     args = render.normalise_command("clip.mp4", "out.mp4", 9, Settings(video_format=format).resolution)
     assert args[:4] == ["-stream_loop", "-1", "-i", "clip.mp4"]
@@ -36,7 +39,7 @@ def test_concat_listing_and_command(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("music", [None, "bgm.wav"])
 def test_mix_graph_and_relative_subtitle_paths(music):
-    args = render.mix_command("video.mp4", "voice.wav", music, "out.mp4", 62, Settings())
+    args = render.mix_command("video.mp4", "voice.wav", music, "out.mp4", 62, Settings(language="en"))
     graph = args[args.index("-filter_complex")+1]
     assert "subtitles=render/subs.srt" in graph and "fontsdir=render/fonts" in graph
     assert "FontName=Arial,FontSize=24" in graph and "Outline=2,Alignment=2" in graph
@@ -125,6 +128,7 @@ def test_render_without_voiceover_uses_scene_timing_without_speech_artifacts(mon
 
     final_args = calls[-1]
     assert output.exists()
+    assert not ws.output_srt(tmp_path / "out").exists()
     assert len(calls) == 4
     assert final_args[final_args.index("-t")+1] == "5"
     assert "-an" in final_args and "-c:a" not in final_args

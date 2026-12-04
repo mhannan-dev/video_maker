@@ -82,7 +82,8 @@ class JobRunner:
             "--language", options.get("language", "English"),
             "--resolution", options.get("resolution", "1080p"),
             # Always explicit: a job keeps its stored rate even if FRAME_RATE changes later.
-            "--fps", str(options.get("frame_rate", 30))]
+            "--fps", str(options.get("frame_rate", 30)),
+            "--effects", options.get("effects_mode", "off")]
         command += ["--stock-search-mode",options.get("stock_search_mode","standard"),
                     "--stock-search-model",options.get("stock_search_model","deepseek-flash"),
                     "--stock-max-queries",str(options.get("stock_max_queries",3)),
@@ -94,6 +95,20 @@ class JobRunner:
         command.append("--voiceover" if voiceover_enabled else "--no-voiceover")
         command.append("--subtitles" if voiceover_enabled and options.get("subtitles_enabled", True)
                        else "--no-subtitles")
+        for key, flag in (
+            ("subtitle_style", "--subtitle-style"),
+            ("subtitle_position", "--subtitle-position"),
+            ("subtitle_size", "--subtitle-size"),
+            ("subtitle_color", "--subtitle-color"),
+            ("subtitle_highlight_color", "--subtitle-highlight-color"),
+        ):
+            value = options.get(key)
+            if value is not None:
+                command += [flag, str(value)]
+        if options.get("subtitle_words") is not None:
+            command += ["--subtitle-words", str(options["subtitle_words"])]
+        if options.get("burn_subtitles") is False:
+            command.append("--no-burn-subtitles")
         provider = options.get("tts_provider", "edge")
         command += ["--tts-provider", provider]
         if provider == "elevenlabs":

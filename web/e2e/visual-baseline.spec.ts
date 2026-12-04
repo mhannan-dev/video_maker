@@ -18,6 +18,13 @@ test("capture visual baselines",async({page})=>{
     path:"test-results/visual-baseline/new-video-vertical.png",
     fullPage:true,
   });
+  for(const canvas of ["Square","Portrait","Cinema"]){
+    await page.getByRole("radio",{name:new RegExp(`^${canvas}`)}).check();
+    await page.screenshot({
+      path:`test-results/visual-baseline/new-video-${canvas.toLowerCase()}.png`,
+      fullPage:true,
+    });
+  }
 
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
@@ -68,7 +75,7 @@ test("capture visual baselines",async({page})=>{
   page.once("dialog",dialog=>dialog.accept());
   await page.getByRole("button",{name:"Cancel"}).click();
   await expect(page.getByText("This attempt was cancelled",{exact:true})).toBeVisible();
-  await page.getByText("Project log",{exact:false}).click();
+  await page.locator(".log-panel summary").click();
   await page.screenshot({
     path:"test-results/visual-baseline/failed-job.png",
     fullPage:true,

@@ -20,9 +20,16 @@ test("create a video, finish all steps, play and download through the range prox
   await page.getByRole("radio",{name:/^Vertical/}).check();
   await page.getByLabel(/Background music/).selectOption("none");
   await page.getByLabel("Frame rate").selectOption("25");
+  await expect(page.getByLabel("Video effects")).toHaveValue("subtle");
+  const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
+  const saved=await (await created).json();
+  expect(saved.options.frame_rate).toBe(25);
+  expect(saved.options.effects_mode).toBe("subtle");
+  expect(saved.options.stock_search_mode).toBe("standard");
   await expect(page).toHaveURL(/\/jobs\/\d{8}-\d{6}_/);
   await expect(page.getByText(/· 25 fps ·/)).toBeVisible();
+  await expect(page.getByText(/Subtle effects/)).toBeVisible();
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
   // Subtitles are off by default, so that step is skipped rather than done.
   await expect(page.locator(".step-list").getByText("done",{exact:true})).toHaveCount(4);
@@ -42,6 +49,22 @@ test("create a video, finish all steps, play and download through the range prox
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
   await expect(page.getByRole("link",{name:/View clip/})).toHaveAttribute("rel","noopener");
   await page.screenshot({path:"test-results/studio-video.png",fullPage:true});
+});
+
+test("new canvas selection reaches the payload, player and ratio label",async({page})=>{
+  await page.goto("/");
+  await page.getByRole("radio",{name:/^Portrait/}).check();
+  await expect(page.locator(".idea-poster")).toHaveClass(/portrait/);
+  await page.getByLabel(/What's your video about/).fill("A portrait story");
+  await page.getByRole("radio",{name:/10\s*sec/}).check();
+  await page.getByLabel(/Background music/).selectOption("none");
+  const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  expect((await (await response).json()).options.format).toBe("portrait");
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+  await expect(page.getByLabel("Finished video")).toHaveClass(/portrait/);
+  await expect(page.locator(".page-intro p")).toContainText("4:5");
+  await page.screenshot({path:"test-results/studio-portrait.png",fullPage:true});
 });
 
 test("provider switching is saved and the mobile form fits its viewport",async({page})=>{
@@ -115,8 +138,11 @@ test("intelligent search choice and score explanation survive creation",async({p
   const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
   expect((await (await response).json()).options.stock_search_mode).toBe("intelligent");
+  await expect(page.getByText(/Intelligent stock search/,{exact:false})).toBeVisible();
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
   await expect(page.getByText(/Why this clip/)).toBeVisible();
   await page.getByText(/Why this clip/).click();
   await expect(page.getByText("Offline demo ranking; no live search")).toBeVisible();
+  await expect(page.getByText(/Semantic relevance · 45% weight/)).toBeVisible();
+  await expect(page.getByText(/Metadata continuity · 10% weight/)).toBeVisible();
 });

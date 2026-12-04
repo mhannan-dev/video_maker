@@ -39,7 +39,7 @@ def wait_job(client, identifier, status):
 
 
 @pytest.mark.parametrize("field,value", [("topic"," "),("topic","x"*5001),("duration",1000),
-    ("duration",4),("format","square"),("resolution","4k"),("bgm","../secret.mp3"),
+    ("duration",4),("format","wide"),("resolution","4k"),("bgm","../secret.mp3"),
     ("bgm","C:\\secret.mp3"),("bgm","missing.mp3"),("voiceover_enabled","false"),
     ("voiceover_enabled",0)])
 def test_invalid_requests_create_nothing(client, field, value):
@@ -50,19 +50,35 @@ def test_invalid_requests_create_nothing(client, field, value):
 
 
 @pytest.mark.parametrize("character", ["x", "ক", "😀"])
-def test_topic_accepts_5000_characters_after_trimming(client, character):
+def test_topic_limit_scales_with_duration(client, character):
+    accepted = client.post("/api/jobs", json={
+        "topic": f"  {character * 400}  ", "duration": 10, "bgm": "none"})
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["topic"] == character * 400
+
+    rejected = client.post("/api/jobs", json={"topic": character * 401, "duration": 10, "bgm": "none"})
+    assert rejected.status_code == 422
+    assert any(error["loc"] == ["body", "topic"] for error in rejected.json()["detail"])
+    assert len(client.get("/api/jobs").json()) == 1
+
+    assert client.post("/api/jobs", json={
+        "topic": character * 600, "duration": 15, "bgm": "none"}).status_code == 201
+    assert client.post("/api/jobs", json={
+        "topic": character * 601, "duration": 15, "bgm": "none"}).status_code == 422
+    assert len(client.get("/api/jobs").json()) == 2
+
+
+@pytest.mark.parametrize("character", ["x", "ক", "😀"])
+def test_topic_keeps_5000_cap_at_long_duration(client, character):
     topic = character * 5000
-    response = client.post("/api/jobs", json={"topic":f"  {topic}  ", "bgm":"none"})
-    assert response.status_code == 201
-    assert response.json()["topic"] == topic
+    accepted = client.post("/api/jobs", json={"topic": topic, "duration": 300, "bgm": "none"})
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["topic"] == topic
 
-
-@pytest.mark.parametrize("character", ["ক", "😀"])
-def test_topic_rejects_more_than_5000_unicode_characters(client, character):
-    response = client.post("/api/jobs", json={"topic":character * 5001})
-    assert response.status_code == 422
-    assert any("topic" in error["loc"] for error in response.json()["detail"])
-    assert client.get("/api/jobs").json() == []
+    rejected = client.post("/api/jobs", json={"topic": character * 5001, "duration": 300, "bgm": "none"})
+    assert rejected.status_code == 422
+    assert any(error["loc"] == ["body", "topic"] for error in rejected.json()["detail"])
+    assert len(client.get("/api/jobs").json()) == 1
 
 
 def test_new_job_defaults_to_no_subtitles(client):
@@ -74,6 +90,120 @@ def test_new_job_defaults_to_no_subtitles(client):
     done = wait_job(client, job["id"], "succeeded")
     assert done["steps"]["subtitles"] == "skipped"
     assert all(state == "done" for step, state in done["steps"].items() if step != "subtitles"), done["steps"]
+
+
+def test_caption_options_are_stored_and_passed_to_pipeline(client):
+    client.app.state.runner.enqueue = lambda job: None
+    body = {
+        "topic": "Caption job",
+        "bgm": "none",
+        "subtitles_enabled": True,
+        "subtitle_style": "highlight",
+        "subtitle_position": "middle",
+        "subtitle_size": "large",
+        "subtitle_color": "yellow",
+        "subtitle_highlight_color": "cyan",
+        "subtitle_words": 3,
+        "burn_subtitles": False,
+    }
+
+    response = client.post("/api/jobs", json=body)
+
+    assert response.status_code == 201, response.text
+    options = response.json()["options"]
+    assert options["subtitle_style"] == "highlight"
+    assert options["subtitle_position"] == "middle"
+    assert options["subtitle_size"] == "large"
+    assert options["subtitle_color"] == "yellow"
+    assert options["subtitle_highlight_color"] == "cyan"
+    assert options["subtitle_words"] == 3
+    assert options["burn_subtitles"] is False
+    job = client.app.state.store.get(response.json()["id"])
+    command = client.app.state.runner.command_for(job)
+    assert command[command.index("--subtitle-words") + 1] == "3"
+    assert "--no-burn-subtitles" in command
+    assert command[command.index("--subtitle-style") + 1] == "highlight"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("subtitle_style", "neon"),
+    ("subtitle_position", "side"),
+    ("subtitle_size", "huge"),
+    ("subtitle_color", "red"),
+    ("subtitle_highlight_color", "blue"),
+    ("subtitle_words", 0),
+    ("subtitle_words", 9),
+    ("burn_subtitles", "false"),
+])
+def test_invalid_caption_options_are_422(client, field, value):
+    response = client.post("/api/jobs", json={
+        "topic": "Invalid caption", "bgm": "none", field: value,
+    })
+
+    assert response.status_code == 422
+    assert any(error["loc"][:2] == ["body", field] for error in response.json()["detail"])
+
+
+def test_omitted_caption_options_are_not_stored(client):
+    client.app.state.runner.enqueue = lambda job: None
+    response = client.post("/api/jobs", json={
+        "topic": "Default caption", "bgm": "none", "subtitles_enabled": True,
+    })
+
+    assert response.status_code == 201
+    options = response.json()["options"]
+    assert all(key not in options for key in (
+        "subtitle_style", "subtitle_position", "subtitle_size", "subtitle_color",
+        "subtitle_highlight_color", "subtitle_words", "burn_subtitles",
+    ))
+    job = client.app.state.store.get(response.json()["id"])
+    command = client.app.state.runner.command_for(job)
+    assert not any(flag.startswith("--subtitle-") for flag in command)
+    assert "--no-burn-subtitles" not in command
+
+
+def test_options_list_caption_presets_and_defaults(client):
+    captions = client.get("/api/options").json()["captions"]
+
+    assert [item["value"] for item in captions["styles"]] == ["outline", "box", "highlight"]
+    assert [item["value"] for item in captions["positions"]] == ["bottom", "middle", "top"]
+    assert [item["value"] for item in captions["sizes"]] == ["small", "medium", "large"]
+    assert [item["value"] for item in captions["text_colors"]] == ["white", "yellow"]
+    assert [item["value"] for item in captions["highlight_colors"]] == ["yellow", "green", "cyan"]
+    assert captions["words_range"] == {"min": 1, "max": 8}
+    assert captions["defaults"] == {
+        "style": "outline", "position": "bottom", "size": "medium",
+        "text_color": "white", "highlight_color": "yellow", "words": 6, "burn": True,
+    }
+
+
+def test_subtitle_download_headers_and_missing_file(client):
+    job = client.post("/api/jobs", json={
+        "topic": "Caption download", "bgm": "none", "subtitles_enabled": True,
+    }).json()
+    done = wait_job(client, job["id"], "succeeded")
+    srt = client.app.state.options.root / "output" / Path(done["output_file"]).with_suffix(".srt").name
+    assert srt.is_file()
+    srt.unlink()
+    assert client.get(f"/api/jobs/{job['id']}/subtitles").status_code == 404
+
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
+    response = client.get(f"/api/jobs/{job['id']}/subtitles")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.headers["content-disposition"].endswith('.srt"')
+    assert response.text.replace("\r\n", "\n").startswith("1\n")
+
+
+def test_subtitle_download_404_for_off_job_and_unknown_job(client):
+    response = client.post("/api/jobs", json={"topic": "No captions", "bgm": "none"})
+    job = response.json()
+    client.app.state.runner.enqueue = lambda item: None
+
+    assert client.get(f"/api/jobs/{job['id']}/subtitles").status_code == 404
+    assert client.get("/api/jobs/does-not-exist/subtitles").status_code == 404
 
 
 @pytest.mark.parametrize("mode_field", ["omitted", "null"])
@@ -184,10 +314,18 @@ def test_unknown_and_traversal_ids_are_404(client, suffix):
         assert method(f"/api/jobs/{identifier}{suffix}").status_code == 404
 
 
+@pytest.mark.parametrize("video_format", ["landscape", "vertical", "square", "portrait", "cinema"])
+def test_create_job_for_every_canvas(client, video_format):
+    client.app.state.runner.enqueue = lambda job: None
+    response = client.post("/api/jobs", json={"topic":"Canvas", "format":video_format, "bgm":"none"})
+    assert response.status_code == 201, response.text
+    assert response.json()["options"]["format"] == video_format
+
+
 def test_options_fallback_cache_and_status(client):
     a, b = client.get("/api/options").json(), client.get("/api/options").json()
     assert a == b
-    assert a["voices"][0]["name"] == "en-US-AriaNeural"
+    assert a["voices"][0]["name"] == "bn-BD-NabanitaNeural"  # default language is bn
     assert a["duration_presets"] == [10,15,20,30,60]
     assert a["defaults"]["voiceover_enabled"] is True
     assert a["resolution_presets"] == [
@@ -195,6 +333,14 @@ def test_options_fallback_cache_and_status(client):
         {"value":"1080p","label":"Full HD · 1080p"},
         {"value":"1440p","label":"2K · 1440p"},
     ]
+    assert a["format_presets"] == [
+        {"value":"landscape","label":"Landscape","ratio":"16:9","hint":"YouTube & more"},
+        {"value":"vertical","label":"Vertical","ratio":"9:16","hint":"Shorts & Reels"},
+        {"value":"square","label":"Square","ratio":"1:1","hint":"Social square"},
+        {"value":"portrait","label":"Portrait","ratio":"4:5","hint":"Feed portrait"},
+        {"value":"cinema","label":"Cinema","ratio":"21:9","hint":"Cinematic widescreen"},
+    ]
+    assert a["defaults"]["format"] == "landscape"
     assert option_module.edge_tts.list_voices.call_count == 1
     status = client.get("/api/status").json()
     assert next(item for item in status if item["name"] == "DeepSeek")["ok"] is False
@@ -203,6 +349,18 @@ def test_options_fallback_cache_and_status(client):
     elevenlabs = next(item for item in status if item["name"] == "ElevenLabs")
     assert subtitles["required"] is False and subtitles["required_for"] == ["subtitles"]
     assert elevenlabs["required"] is False and elevenlabs["required_for"] == ["voiceover"]
+
+
+def test_status_reports_unsplash_as_stock_footage(client):
+    (client.app.state.options.root / ".env").write_text(
+        "UNSPLASH_ACCESS_KEY=unsplash-test-access\n", encoding="utf-8"
+    )
+
+    status = client.get("/api/status").json()
+    stock = next(item for item in status if item["name"] == "Stock footage")
+
+    assert stock["ok"] is True
+    assert "UNSPLASH_ACCESS_KEY" in stock["hint"]
 
 
 def test_options_and_status_report_disabled_install_voiceover(client):

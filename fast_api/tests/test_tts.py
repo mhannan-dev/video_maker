@@ -188,7 +188,7 @@ def test_spoken_language_check_fails_only_on_confident_mismatch(monkeypatch, tmp
     with pytest.raises(ValueError, match="expected bn, detected en"):
         tts.verify_spoken_language(Settings(language="bn"), ws)
     assert read_json(ws.voice_check)["status"] == "failed"
-    assert len(whisper.load_audio.call_args.args[0]) == 30 * 16_000
+    assert len(whisper.pad_or_trim.call_args.args[0]) == 30 * 16_000
 
 
 def test_elevenlabs_missing_key_and_auth_error(monkeypatch, tmp_path):

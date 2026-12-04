@@ -163,6 +163,10 @@ class Workspace:
         return self.root / "subtitles.srt"
 
     @property
+    def words(self) -> Path:
+        return self.root / "words.json"
+
+    @property
     def voice_check(self) -> Path:
         return self.root / "voice_check.json"
 
@@ -191,8 +195,10 @@ class Workspace:
     def render_matches(self, output_dir: Path | str, expected: dict[str, Any]) -> bool:
         if not self.output_path(output_dir).is_file():
             return False
+        if expected.get("subtitles_enabled") and not self.output_srt(output_dir).is_file():
+            return False
         if not self.render_fingerprint_path.exists():
-            return expected.get("voiceover_enabled") is True
+            return expected.get("voiceover_enabled") is True and expected.get("effects_mode", "off") == "off"
         try:
             return read_json(self.render_fingerprint_path) == expected
         except (OSError, json.JSONDecodeError, UnicodeError):
@@ -229,6 +235,10 @@ class Workspace:
             if (Path(output_dir) / legacy).is_file():
                 return Path(output_dir) / legacy
         return path
+
+    def output_srt(self, output_dir: Path | str) -> Path:
+        """Return the caption deliverable beside the job's MP4."""
+        return self.output_path(output_dir).with_suffix(".srt")
 
     def _read_valid_script(self) -> dict[str, Any] | None:
         if not self.script.is_file():
@@ -282,12 +292,24 @@ class Workspace:
                 search = render_options["stock_search"]
                 expected = {"script":script, "format":render_options["video_format"],
                             "resolution":render_options["output_resolution"], "search":search}
+                effects = render_options.get("effects_mode", "off")
+                if effects == "subtle":
+                    expected["effects"] = "subtle"
                 stored = self.path("broll_inputs.json")
-                if stored.exists() or search["mode"] == "intelligent":
+                if stored.exists() or search["mode"] == "intelligent" or effects == "subtle":
                     if not self.inputs_match("broll_inputs.json",expected):
                         return False
             if not isinstance(sources, list) or len(sources) != count:
                 return False
+            if render_options and render_options.get("effects_mode") == "subtle":
+                from .effects import cutaway_path, public_cutaway
+                for item in sources:
+                    if isinstance(item, dict) and "cutaway" in item:
+                        index = item.get("scene_index")
+                        if (not isinstance(index, int) or not 1 <= index <= count
+                                or not public_cutaway(item["cutaway"])
+                                or not cutaway_path(self, index).is_file()):
+                            return False
             return all(self.clip(i).is_file() for i in range(1, count + 1))
 
         if step == "voiceover":

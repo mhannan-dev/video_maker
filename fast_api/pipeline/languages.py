@@ -55,7 +55,7 @@ _ALIASES = {
 def resolve(value: str) -> Language:
     """Resolve a supported language code or human-readable alias."""
     if not isinstance(value, str):
-        raise ValueError("Language must be bn or en")
+        raise ValueError("Unsupported language; accepted values are bn and en")
     language = _ALIASES.get(value.strip().casefold())
     if language is None:
         raise ValueError(f"Unsupported language {value!r}; accepted values are bn and en")

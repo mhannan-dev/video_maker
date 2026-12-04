@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--elevenlabs-voice")
     parser.add_argument("--language")
     parser.add_argument("--stock-search-mode", default="standard")
+    parser.add_argument("--effects", choices=("off", "subtle"), default="off")
     parser.add_argument("--stock-search-model")
     parser.add_argument("--stock-max-queries")
     parser.add_argument("--stock-max-candidates")
@@ -38,6 +39,13 @@ def main():
     parser.set_defaults(voiceover_enabled=True)
     parser.add_argument("--no-subtitles", action="store_true")
     parser.add_argument("--subtitles", action="store_true")
+    parser.add_argument("--subtitle-style", choices=("outline", "box", "highlight"))
+    parser.add_argument("--subtitle-position", choices=("bottom", "middle", "top"))
+    parser.add_argument("--subtitle-size", choices=("small", "medium", "large"))
+    parser.add_argument("--subtitle-color", choices=("white", "yellow"))
+    parser.add_argument("--subtitle-highlight-color", choices=("yellow", "green", "cyan"))
+    parser.add_argument("--subtitle-words", type=int, choices=range(1, 9))
+    parser.add_argument("--no-burn-subtitles", action="store_false", dest="burn_subtitles", default=True)
     parser.add_argument("--random-bgm", action="store_true")
     parser.add_argument("--no-bgm", action="store_true")
     args = parser.parse_args()
@@ -94,7 +102,10 @@ def main():
                 atomic_write(workspace.subtitles, "1\n00:00:00,000 --> 00:00:00,900\nOffline preview\n")
             elif step == "render":
                 output_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.output_path(output_dir))
+                output = workspace.output_path(output_dir)
+                shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), output)
+                if not args.no_subtitles and args.voiceover_enabled:
+                    atomic_write(workspace.output_srt(output_dir), workspace.subtitles.read_text())
             print(f"INFO Finished step {step}", file=sys.stderr, flush=True)
         print(workspace.output_path(output_dir), flush=True)
         return 0

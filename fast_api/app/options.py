@@ -5,7 +5,15 @@ import time
 import edge_tts
 import httpx
 import hashlib
-from pipeline.config import Settings
+from pipeline.config import (
+    SUB_HIGHLIGHT_COLORS,
+    SUB_POSITIONS,
+    SUB_SIZES,
+    SUB_STYLES,
+    SUB_TEXT_COLORS,
+    Settings,
+    format_presets,
+)
 from pipeline import media
 from .audio_library import track_info
 
@@ -75,11 +83,30 @@ class OptionService:
             "resolution_presets":[{"value":"720p","label":"HD · 720p"},
                                   {"value":"1080p","label":"Full HD · 1080p"},
                                   {"value":"1440p","label":"2K · 1440p"}],
+            "effects_presets":[{"value":"off","label":"Off"},{"value":"subtle","label":"Subtle"}],
             "frame_rate_presets":[{"value":24,"label":"24 fps · Cinematic"},
                                   {"value":25,"label":"25 fps · Broadcast (PAL)"},
                                   {"value":30,"label":"30 fps · Standard"},
                                   {"value":60,"label":"60 fps · Smooth motion"}],
+            "format_presets":format_presets(),
+            "captions":{
+                "styles":[{"value":value, "label":label} for value, label in SUB_STYLES.items()],
+                "positions":[{"value":value, "label":label} for value, label in SUB_POSITIONS.items()],
+                "sizes":[{"value":value, "label":value.title()} for value in SUB_SIZES],
+                "text_colors":[{"value":value, "label":value.title()} for value in SUB_TEXT_COLORS],
+                "highlight_colors":[{"value":value, "label":value.title()} for value in SUB_HIGHLIGHT_COLORS],
+                "words_range":{"min":1, "max":8},
+                "defaults":{
+                    "style":settings.sub_style,
+                    "position":settings.sub_position,
+                    "size":settings.sub_size or "medium",
+                    "text_color":settings.sub_text_color or "white",
+                    "highlight_color":settings.sub_highlight_color,
+                    "words":settings.sub_max_words,
+                    "burn":settings.burn_subtitles,
+                }},
             "defaults":{"duration":settings.target_duration, "format":settings.video_format,
+                        "effects_mode":settings.effects_mode,
                         "stock_search_mode":settings.stock_search_mode,
                         "voice":settings.elevenlabs_voice_id if settings.tts_provider=="elevenlabs" else settings.tts_voice,
                         "tts_provider":settings.tts_provider, "bgm":"none" if settings.bgm_disabled else music,
@@ -101,8 +128,10 @@ class OptionService:
              "hint":"Optional: install fast_api/requirements-search.txt, then run python -m pipeline.stock_embeddings --prepare from fast_api/; needs DEEPSEEK_API_KEY",
              "required":False},
             {"name":"DeepSeek", "ok":bool(settings.deepseek_api_key), "hint":"Set DEEPSEEK_API_KEY in .env", "required":True},
-            {"name":"Stock footage", "ok":bool(settings.pexels_api_key or settings.pixabay_api_key),
-             "hint":"Set PEXELS_API_KEY or PIXABAY_API_KEY in .env", "required":True},
+            {"name":"Stock footage", "ok":bool(settings.pexels_api_key or settings.pixabay_api_key
+                                              or settings.unsplash_access_key),
+             "hint":"Set PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY in .env",
+             "required":True},
             {"name":"FFmpeg", "ok":ffmpeg, "hint":"Install FFmpeg and add its bin directory to PATH", "required":True},
             {"name":"FFmpeg subtitles", "ok":ffmpeg and media.has_subtitles_filter(),
              "hint":"Install FFmpeg with the subtitles filter (libass) and add its bin directory to PATH",

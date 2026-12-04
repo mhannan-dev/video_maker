@@ -46,7 +46,8 @@ def public_ranking(value):
 
 def broll_inputs(script, settings):
     return {"script":script, "format":settings.video_format, "resolution":settings.output_resolution,
-            "search":search_options(settings)}
+            "search":search_options(settings),
+            **({"effects":"subtle"} if settings.effects_mode == "subtle" else {})}
 
 
 def plan_scene(scene, settings, workspace, index, client=None):
@@ -143,7 +144,7 @@ def rank_candidates(clips, plan, settings, semantic, previous=None):
 
 
 def intelligent_candidates(scene, index, settings, workspace, used, previous=None, embedder=None):
-    from .broll import search_pexels, search_pixabay
+    from .broll import search_pexels, search_pixabay, search_unsplash
     plan = plan_scene(scene,settings,workspace,index)
     pool = {}
     for query in plan["queries"]:
@@ -165,6 +166,22 @@ def intelligent_candidates(scene, index, settings, workspace, used, previous=Non
         if len(pool)>=settings.stock_max_candidates:
             break
     clips = list(pool.values())
+    if not clips and settings.unsplash_access_key:
+        # Photos are a last resort: never let them outrank an available video.
+        photos = {}
+        for query in plan["queries"]:
+            try:
+                batch = list(search_unsplash(query,settings.unsplash_access_key,settings))[:10]
+            except Exception:
+                logger.warning("Scene %s: Unsplash search unavailable",index)
+                continue
+            for clip in batch:
+                identity = (clip.provider,clip.video_id)
+                if identity not in used and len(photos)<settings.stock_max_candidates:
+                    photos.setdefault(identity,clip)
+            if len(photos)>=settings.stock_max_candidates:
+                break
+        clips = list(photos.values())
     if not clips:
         raise RuntimeError(f"No unused footage candidates for scene {index}")
     if embedder is None:
