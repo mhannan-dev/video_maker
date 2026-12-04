@@ -1,7 +1,7 @@
 """Validated public request schema; API keys are never request fields."""
 import math
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
 MAX_TOPIC_LENGTH = 5000
 
@@ -26,18 +26,19 @@ class CreateJob(BaseModel):
     frame_rate: Literal[24, 25, 30, 60] = 30
     voice: str | None = Field(default=None, min_length=1, max_length=100)
     voiceover_enabled: StrictBool | None = None
-    subtitles_enabled: bool = False
+    subtitles_enabled: StrictBool = False
     subtitle_style: Literal["outline", "box", "highlight"] | None = None
     subtitle_position: Literal["bottom", "middle", "top"] | None = None
     subtitle_size: Literal["small", "medium", "large"] | None = None
     subtitle_color: Literal["white", "yellow"] | None = None
     subtitle_highlight_color: Literal["yellow", "green", "cyan"] | None = None
-    subtitle_words: int | None = Field(default=None, ge=1, le=8)
+    subtitle_words: StrictInt | None = Field(default=None, ge=1, le=8)
     burn_subtitles: StrictBool | None = None
     bgm: str = Field(default="random", min_length=1, max_length=255)
     tts_provider: Literal["edge", "elevenlabs"] | None = None
     stock_search_mode: Literal["standard", "intelligent"] | None = None
     effects_mode: Literal["off", "subtle"] | None = None
+    frame_fit: Literal["auto", "crop", "blur"] | None = None
 
     @field_validator("topic")
     @classmethod

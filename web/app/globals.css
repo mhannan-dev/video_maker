@@ -17,3 +17,27 @@
 .format-icon.square{width:20px;height:20px}.format-icon.portrait{width:18px;height:23px}.format-icon.cinema{width:32px;height:14px}
 .idea-poster.square{height:auto;aspect-ratio:1;width:240px;max-width:100%;margin:auto}.idea-poster.portrait{height:300px;width:240px;margin:auto}.idea-poster.cinema{height:130px}
 .video-player.square{aspect-ratio:1;width:min(100%,560px)}.video-player.portrait{aspect-ratio:4/5;width:min(100%,520px)}.video-player.cinema{aspect-ratio:21/9;width:100%}
+
+form.create-panel .caption-fieldset .switch-row{display:flex;font-weight:400;font-size:inherit;margin-bottom:0}
+.caption-controls{border-top:1px solid #f0f0f5;margin-top:18px;padding-top:18px}
+.caption-controls .field-row{gap:14px}
+.caption-controls .field{margin-bottom:18px}
+.caption-bottom-row{display:grid;grid-template-columns:minmax(110px,150px) minmax(0,1fr);gap:16px;align-items:start}
+.caption-burn-field{padding-top:1px}
+.caption-burn-field .switch-row{margin-bottom:0}
+.caption-burn-field .switch-text strong{font-size:12px}
+.poster-caption{position:absolute;left:50%;transform:translateX(-50%);z-index:3;max-width:calc(100% - 38px);text-align:center;font-weight:700;line-height:1.25;letter-spacing:.1px;padding:3px 7px;border-radius:4px;text-shadow:0 1px 3px #0009}
+.poster-caption.bottom{bottom:47px}
+.poster-caption.middle{top:50%;transform:translate(-50%,-50%)}
+.poster-caption.top{top:51px}
+.poster-caption.small{font-size:10px}
+.poster-caption.medium{font-size:13px}
+.poster-caption.large{font-size:17px}
+.poster-caption.text-white{color:#fff}
+.poster-caption.text-yellow{color:#ffe45c}
+.poster-caption.box{background:#171722d9;text-shadow:none;padding:5px 9px}
+.poster-caption.highlight{text-shadow:0 1px 3px #0009}
+.poster-caption.highlight-yellow .caption-active{color:#ffe45c}
+.poster-caption.highlight-green .caption-active{color:#75e6a4}
+.poster-caption.highlight-cyan .caption-active{color:#6de7ef}
+@media(max-width:500px){.caption-bottom-row{grid-template-columns:1fr;gap:0}.caption-burn-field{padding-top:0}}

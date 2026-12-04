@@ -129,9 +129,9 @@ class OptionService:
              "required":False},
             {"name":"DeepSeek", "ok":bool(settings.deepseek_api_key), "hint":"Set DEEPSEEK_API_KEY in .env", "required":True},
             {"name":"Stock footage", "ok":bool(settings.pexels_api_key or settings.pixabay_api_key
-                                              or settings.unsplash_access_key),
-             "hint":"Set PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY in .env",
-             "required":True},
+                                              or settings.unsplash_access_key or settings.fallback_cards),
+             "hint":"Set PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY, or keep FALLBACK_CARDS enabled",
+             "required":not settings.fallback_cards},
             {"name":"FFmpeg", "ok":ffmpeg, "hint":"Install FFmpeg and add its bin directory to PATH", "required":True},
             {"name":"FFmpeg subtitles", "ok":ffmpeg and media.has_subtitles_filter(),
              "hint":"Install FFmpeg with the subtitles filter (libass) and add its bin directory to PATH",

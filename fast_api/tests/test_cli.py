@@ -496,3 +496,10 @@ def test_documented_audio_modes_parse_with_synthetic_local_music(monkeypatch, tm
     assert music_settings.bgm_file == str(music.resolve())
     assert music_settings.voiceover_enabled is False and music_settings.subtitles_enabled is False
     assert silent_settings.bgm_disabled is True and silent_settings.voiceover_enabled is False
+
+
+def test_frame_fit_flag_overrides_environment():
+    args = cli.parser().parse_args(["topic", "--frame-fit", "crop"])
+    assert Settings.load(None, cli.settings_overrides(args), {"FRAME_FIT": "blur"}).frame_fit == "crop"
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["topic", "--frame-fit", "stretch"])

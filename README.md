@@ -4,6 +4,8 @@ A Python command-line tool that turns a topic into a narrated MP4 with stock foo
 music ducking and burned-in captions. It uses DeepSeek for scripts, Pexels with
 Pixabay fallback for footage, Edge TTS for narration, local Whisper for captions,
 and FFmpeg for editing. Videos remain local; this tool does not upload or publish.
+When no matching video is available, the pipeline can use licensed stock photos with
+slow motion or a generated text card instead of repeating unrelated footage.
 
 ## Project layout
 
@@ -133,6 +135,14 @@ backend.
 Older CLI workspaces lack saved option metadata, so their displayed
 duration/voice/format use the current configuration; managed web jobs retain
 their original options.
+
+### Framing and quality checks
+
+`FRAME_FIT` (`auto`, `crop` or `blur`, default `auto`) controls how footage whose shape
+differs from the canvas is framed; `auto` uses blur-fill only when cropping would lose
+more than 25%. Short clips are slowed (to 0.75× at most), followed by a fill clip, then
+a held last frame; footage never loops. Every render writes a quality report shown in
+the job's **Quality checks** panel. See `fast_api/README.md` for the details.
 
 ### Temporary workspace retention
 
@@ -353,6 +363,9 @@ audio/concat.txt           WAV assembly list
 durations.json             ordered scene lengths in seconds, including gaps
 subtitles.srt              timed cues, at most 6 words and 3 seconds by default
 render/                    fitted scenes, concat list, subtitles and font copies
+clips/fill_NN.mp4          optional extra clip for a scene whose footage is short
+render/fill_plan.json      per-scene speed, fill clip, last-frame hold and framing
+qa.json                    post-render quality report (warnings only)
 ```
 
 Outputs are H.264/AAC MP4s in `output/`, named from the run timestamp and a safe

@@ -337,7 +337,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             if (value := getattr(body, key)) is not None
         }
         job = store.create(body.topic, {"duration":body.duration, "format":body.format,
-            "effects_mode":effects_mode,
+            "effects_mode":effects_mode, "frame_fit":body.frame_fit or settings.frame_fit,
             "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
             "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
             "stock_min_short_side":settings.stock_min_short_side,
@@ -391,7 +391,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             return []
         from pipeline.stock_search import public_ranking
         from pipeline.effects import public_cutaway
-        fields = {"scene_index","provider","video_id","page_url","author","keyword","file","license_url"}
+        fields = {"scene_index","provider","video_id","page_url","author","keyword","file","license_url","kind"}
         saved = read_json(path)
         result = []
         for item in saved if isinstance(saved,list) else []:
@@ -404,8 +404,27 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             cutaway = public_cutaway(item.get("cutaway"))
             if cutaway is not None:
                 source["cutaway"] = cutaway
+            fill = public_cutaway(item.get("fill"))
+            if fill is not None:
+                source["fill"] = fill
             result.append(source)
         return result
+
+    @application.get("/api/jobs/{job_id}/qa")
+    def quality_report(job_id: str, context: AuthContext = Depends(current_auth)):
+        job = job_or_404(job_id, context.workspace_id)
+        from pipeline.qa import public_report
+        missing = HTTPException(404, "Quality report not available")
+        if job.status != "succeeded":
+            raise missing
+        try:
+            path = store.workspace(job.id).path("qa.json")
+            report = public_report(read_json(path)) if path.is_file() else None
+        except (KeyError, OSError, ValueError):
+            report = None
+        if report is None:
+            raise missing
+        return report
 
     @application.get("/api/jobs/{job_id}/video")
     def video(job_id: str, download: bool = False, context: AuthContext = Depends(current_auth)):

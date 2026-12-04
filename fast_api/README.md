@@ -43,6 +43,34 @@ Subtitles depend on narration and transcription. `--no-voiceover` automatically 
 off, so it does not require a TTS key, a selected voice, Whisper, or FFmpeg's `libass` subtitle
 filter. For narrated videos, use `--no-subtitles` to skip captions while keeping voiceover.
 
+## Caption style and SRT delivery
+
+API-created videos default to no subtitles; turn them on in the studio's **Subtitles** section.
+The form can choose an outline, boxed or word-highlight style; top, middle or bottom position;
+small, medium or large size; white or yellow text; a highlight colour; and 1–8 words per cue.
+**Burn into video** controls whether captions are rendered into the MP4. With burn-in off,
+the video is clean and the SRT is still delivered.
+
+The job page shows the saved caption settings. For a completed job with subtitles enabled,
+use **Download SRT**, or request `GET /api/jobs/{id}/subtitles`. The file is named beside the
+MP4 as `output/<video-name>.srt` and can be uploaded as closed captions. Requests for jobs
+without an available SRT return `404`.
+
+CLI example (from `fast_api/`):
+
+```powershell
+python main.py "A quiet walk through a forest" --duration 20 --subtitle-style highlight `
+  --subtitle-position middle --subtitle-size large --subtitle-color yellow `
+  --subtitle-highlight-color cyan --subtitle-words 3
+```
+
+The CLI and `.env` use `SUB_STYLE`, `SUB_POSITION`, optional `SUB_SIZE`, optional
+`SUB_TEXT_COLOR`, `SUB_HIGHLIGHT_COLOR`, `SUB_MAX_WORDS` and `BURN_SUBTITLES`. Empty
+`SUB_SIZE` and `SUB_TEXT_COLOR` keep the legacy `SUB_FONT_SIZE` and `SUB_COLOR` values.
+Use `--no-burn-subtitles` for file-only delivery. Existing workspaces without `words.json`
+keep their saved SRT; a requested highlight style or changed cue length falls back to outline
+captions with a warning and does not run Whisper again.
+
 ## Resume behavior
 
 Pass the desired audio mode explicitly when resuming, especially when changing modes:
@@ -60,13 +88,23 @@ Pruned workspaces reuse matching output, or recreate intermediates when options 
 
 ## Stock media providers
 
-B-roll uses Pexels and Pixabay videos, then Unsplash photos as a last resort. Set any of
+B-roll searches Pexels then Pixabay videos for the full keyword, matching Pexels/Pixabay photos,
+then video/photo results for the keyword's first word. When no video or photo matches, the
+default text-card fallback uses the narration's opening sentence instead of repeating an unrelated
+clip. Unsplash remains a final photo source after Pexels/Pixabay photos for each query. Set any of
 `PEXELS_API_KEY`, `PIXABAY_API_KEY` or `UNSPLASH_ACCESS_KEY`; missing or failing providers are
 skipped in that order. Unsplash needs only `UNSPLASH_ACCESS_KEY` for public search
-(`UNSPLASH_SECRET_KEY` is stored and redacted but not sent). Each photo becomes a 2-second silent
-MP4 matched to the output resolution and frame rate; its source record keeps the photographer,
-public page and `https://unsplash.com/license` link, but not signed download URLs. Photo licensing
-also requires the app to notify Unsplash when a photo is used, which the pipeline does.
+(`UNSPLASH_SECRET_KEY` is stored and redacted but not sent). Each Unsplash photo becomes a short
+silent MP4. Pexels/Pixabay photo fallbacks are retained as images and rendered with slow, alternating
+Ken Burns motion at the scene's exact duration. Source records keep the photographer, public page
+and licence link, but not signed download URLs. Photo licensing also requires the app to notify
+Unsplash when a photo is used, which the pipeline does.
+
+`FALLBACK_PHOTOS=true` and `FALLBACK_CARDS=true` enable the additional visual tiers. Text cards
+use `CARD_BACKGROUND=#1F2433` and `CARD_TEXT_COLOR=#FFFFFF`; both colours must use `#RRGGBB`.
+`FALLBACK_KEYWORD` is used only when `FALLBACK_CARDS=false`. Text cards require FFmpeg's libass
+subtitle filter and the selected language font. Each source row reports video, photo or text card;
+card rows have no external source or licence link.
 
 ## Intelligent stock video search
 
@@ -162,3 +200,51 @@ The renderer uses them only on scenes at least four seconds long. An unavailable
 failed secondary clip is logged and the main shot is retained. Off makes no extra
 cutaway queries. Download URLs and credentials are excluded from public credits.
 Changing effects or losing recorded cutaway files invalidates stale resume artifacts.
+
+## Short footage, framing and quality checks
+
+**No looping.** A stock clip shorter than its scene is never restarted mid-scene. The
+render fills the scene in this order:
+
+1. Slow the clip down, to no less than 0.75× speed.
+2. Play a **fill clip**: one extra unused Pexels/Pixabay clip for the same scene,
+   downloaded during B-roll when the main clip looks short for the scene's estimated
+   length (narration words ÷ speaking rate, or target duration ÷ scenes without
+   narration). It is credited in Behind the footage as "Fill clip".
+3. Hold the last frame for whatever time remains.
+
+Scene lengths never change, so narration and subtitles stay in sync. Photo and text-card
+scenes are still pictures and need no fill. The plan per scene is saved in
+`render/fill_plan.json`.
+
+**Framing (`FRAME_FIT`).** How footage whose shape differs from the canvas is framed:
+
+| Value | Behaviour |
+|---|---|
+| `auto` (default) | Crop, unless cropping would discard more than 25% of the clip's width or height; then blur-fill. |
+| `crop` | Always scale to fill and crop (the look before this option). |
+| `blur` | Show the whole clip, centred on a blurred, darkened copy of itself. |
+
+Set it per job with CLI `--frame-fit` or API `frame_fit`; jobs store their choice.
+Changing it re-renders only the render step. `FRAME_FIT=crop` keeps existing renders
+valid.
+
+**Quality report.** After the final MP4 is written, the render step measures it with one
+FFmpeg analysis pass and saves `qa.json` in the run workspace. Every finding is a
+**warning**; quality checks never fail a job, and if the analysis itself fails the report
+says `unavailable`.
+
+| Check | Warns when |
+|---|---|
+| Length | The video differs from the narration (or scene total) by more than 0.25 s |
+| Black picture | 0.5 s or more of black |
+| Frozen picture | 3 s or more frozen, excluding planned holds, photos and text cards |
+| Silence | 2 s or more of silence during narration |
+| Loudness | Integrated loudness outside −18 to −10 LUFS |
+| Audio peaks | True peak above −1 dBTP |
+| Caption timing | A caption ends after the video or overlaps the next one |
+| Short footage | A scene needed a last-frame hold |
+
+The report is served by `GET /api/jobs/{job_id}/qa` (`404 "Quality report not available"`
+for unfinished jobs and videos rendered before this feature) and shown in the studio's
+**Quality checks** panel. Thresholds are starting values for the human viewing review.

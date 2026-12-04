@@ -2,6 +2,8 @@
 
 ## Context
 
+Visual fallback scenes may be photos or cards; a swap to a stock video writes `kind: "video"`.
+
 See proposal.md (Why) and `specs/`. How the current code works:
 - `pipeline/broll.py`:
   - `search_pexels` and `search_pixabay` request `per_page=10`, build `Clip(provider, video_id, page_url, author, keyword, download_url, width, height)` and return them ranked by `_rank()`.

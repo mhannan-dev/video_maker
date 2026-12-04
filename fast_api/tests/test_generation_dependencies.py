@@ -37,6 +37,8 @@ def prepared(tmp_path, settings):
     write_json(ws.path("speech_inputs.json"), speech_inputs(ws, narration_options(settings)))
     write_json(ws.path("caption_inputs.json"), caption_inputs(ws, caption_options(settings)))
     atomic_write(ws.output_path(tmp_path/"output"), b"previous video")
+    if settings.subtitles_enabled:
+        atomic_write(ws.output_srt(tmp_path/"output"), "previous captions")
     ws.set_render_fingerprint(render_fingerprint(settings))
     return ws
 
@@ -52,6 +54,9 @@ def stages_for(ws, tmp_path, settings):
     stages["subtitles"].side_effect = lambda: ws.subtitles.write_text("new captions")
     def render():
         atomic_write(ws.output_path(tmp_path/"output"), b"new video")
+        if settings.subtitles_enabled:
+            # The real render writes the sidecar SRT next to the video.
+            atomic_write(ws.output_srt(tmp_path/"output"), "new captions")
         ws.set_render_fingerprint(render_fingerprint(settings))
     stages["render"].side_effect = render
     return stages
@@ -137,3 +142,17 @@ def test_pruned_matching_output_reuses_but_changed_voice_rebuilds(tmp_path, monk
     assert all(stages[name].called for name in ("broll","voiceover","subtitles","render"))
     assert not ws.path("pruned.json").exists()
     assert ws.path("audio").is_dir()
+
+
+def test_frame_fit_changes_rerender_only(tmp_path, monkeypatch):
+    settings = Settings(frame_fit="crop")
+    ws = prepared(tmp_path, settings)
+    crop = render_fingerprint(settings)
+    assert "frame_fit" not in crop and "fill_version" not in crop
+    after = replace(settings, frame_fit="blur")
+    stages = stages_for(ws, tmp_path, after)
+    monkeypatch.setattr(cli, "preflight", lambda *args: None)
+    assert cli.run_pipeline(None, after, ws, tmp_path, resume=True, stages=stages) == 0
+    stages["render"].assert_called_once()
+    for name in ("script", "broll", "voiceover", "subtitles"):
+        stages[name].assert_not_called()

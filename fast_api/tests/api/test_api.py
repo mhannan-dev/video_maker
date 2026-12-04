@@ -555,3 +555,11 @@ def test_options_list_frame_rate_presets_and_install_default(client, tmp_path):
     assert options["defaults"]["frame_rate"] == 30
     (tmp_path / ".env").write_text("FRAME_RATE=25\n", encoding="utf-8")
     assert client.get("/api/options").json()["defaults"]["frame_rate"] == 25
+
+
+def test_fake_job_has_a_quality_report(client):
+    job = client.post("/api/jobs", json={"topic": "Quality report"}).json()
+    wait_job(client, job["id"], "succeeded")
+    report = client.get(f"/api/jobs/{job['id']}/qa").json()
+    assert report["status"] == "warnings"
+    assert [check["id"] for check in report["checks"] if not check["ok"]] == ["held_scene"]

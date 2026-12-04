@@ -14,14 +14,29 @@ def test_disabled_music_ignores_even_missing_explicit_track(tmp_path):
     ("landscape", (1920,1080)), ("vertical", (1080,1920)), ("square", (1080,1080)),
     ("portrait", (1080,1350)), ("cinema", (2520,1080)),
 ])
-def test_normalise_loop_crop_and_audio_removal(format, resolution):
+def test_normalise_crop_without_loop_and_audio_removal(format, resolution):
     args = render.normalise_command("clip.mp4", "out.mp4", 9, Settings(video_format=format).resolution)
-    assert args[:4] == ["-stream_loop", "-1", "-i", "clip.mp4"]
+    assert args[:2] == ["-i", "clip.mp4"] and "-stream_loop" not in args
     assert args[args.index("-t")+1] == "9"
-    graph = args[args.index("-vf")+1]
+    graph = args[args.index("-filter_complex")+1]
     assert f"crop={resolution[0]}:{resolution[1]}" in graph
     assert "force_original_aspect_ratio=increase" in graph
     assert "fps=30,setsar=1" in graph and "-an" in args
+    assert "tpad=stop_mode=clone" in graph
+
+
+def test_normalise_uses_fill_clip_and_blur_framing():
+    from pipeline.scene_fill import scene_fill_plan
+    plan = scene_fill_plan(10, 3, fill_length=2)
+    args = render.normalise_command("clip.mp4", "out.mp4", 10, (1080, 1920), 30, plan=plan,
+                                    fill="fill.mp4", fits={"main": "blur", "fill": "crop"})
+    assert args[:4] == ["-i", "clip.mp4", "-i", "fill.mp4"] and "-stream_loop" not in args
+    graph = args[args.index("-filter_complex")+1]
+    assert "boxblur" in graph and "[1:v]trim=end=2.000000" in graph and "concat=n=2" in graph
+    assert "stop_duration=5.000000" in graph  # 4 s planned hold + 1 s safety; -t keeps 10 s
+    unused_fill = render.normalise_command("clip.mp4", "out.mp4", 4, (1920, 1080), 30,
+                                           plan=scene_fill_plan(4, 9), fill="fill.mp4")
+    assert "fill.mp4" not in unused_fill
 
 
 def test_concat_listing_and_command(monkeypatch, tmp_path):
@@ -167,7 +182,7 @@ def test_failed_final_mix_does_not_record_render_fingerprint(monkeypatch, tmp_pa
 def test_frame_rate_reaches_both_ffmpeg_passes(rate):
     settings = Settings(frame_rate=rate)
     normalise = render.normalise_command("clip.mp4", "out.mp4", 3, settings.resolution, settings.frame_rate)
-    assert f"fps={rate},setsar=1" in normalise[normalise.index("-vf")+1]
+    assert f"fps={rate},setsar=1" in normalise[normalise.index("-filter_complex")+1]
     mix = render.mix_command("video.mp4", "voice.wav", None, "out.mp4", 3, settings)
     assert mix[mix.index("-r")+1] == str(rate)
 
@@ -175,8 +190,40 @@ def test_frame_rate_reaches_both_ffmpeg_passes(rate):
 def test_default_frame_rate_keeps_existing_arguments():
     settings = Settings()
     normalise = render.normalise_command("clip.mp4", "out.mp4", 3, settings.resolution, settings.frame_rate)
-    assert normalise == ["-stream_loop", "-1", "-i", "clip.mp4", "-t", "3", "-vf",
-        "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30,setsar=1",
+    assert normalise == ["-i", "clip.mp4", "-filter_complex",
+        "[0:v]trim=end=3.000000,setpts=(PTS-STARTPTS)/1.000000[main_raw];"
+        "[main_raw]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30,setsar=1[main_fit];"
+        "[main_fit]tpad=stop_mode=clone:stop_duration=1.000000[video]",
+        "-map", "[video]", "-t", "3",
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "out.mp4"]
     mix = render.mix_command("video.mp4", "voice.wav", None, "out.mp4", 3, settings)
     assert mix[mix.index("-pix_fmt"):mix.index("-pix_fmt")+4] == ["-pix_fmt", "yuv420p", "-r", "30"]
+
+
+def test_render_plans_fill_and_framing_per_scene(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path / "temp", "topic")
+    script = {"title": "Plan", "scenes": [{}, {}, {}]}
+    write_json(ws.script, script)
+    write_json(ws.durations, [4, 10, 6])
+    write_json(ws.sources, [
+        {"scene_index": 1, "provider": "pexels"},
+        {"scene_index": 2, "provider": "pexels", "fill": {"provider": "pixabay"}},
+        {"scene_index": 3, "provider": "unsplash"},
+    ])
+    ws.path("clips/fill_02.mp4").touch()
+    info = {"scene_01.mp4": (9, 1920, 1080), "scene_02.mp4": (3, 1920, 1080),
+            "fill_02.mp4": (2, 1080, 1920), "scene_03.mp4": (2, 1080, 1920)}
+    monkeypatch.setattr(render, "clip_info", lambda path: info[Path(path).name])
+    monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
+    calls = []
+    monkeypatch.setattr(render, "run_ffmpeg", lambda args, cwd: (calls.append(args), Path(args[-1]).touch()))
+    settings = Settings(video_format="vertical", voiceover_enabled=False, bgm_disabled=True)
+    render.render_video(script, settings, ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+    plans = read_json(ws.path("render/fill_plan.json"))
+    assert [plan["scene"] for plan in plans] == [1, 2, 3]
+    assert plans[0]["fits"] == {"main": "blur"} and plans[0]["hold_seconds"] == 0
+    assert plans[1]["fill_seconds"] == 2 and plans[1]["hold_seconds"] == pytest.approx(4)
+    assert plans[1]["fits"] == {"main": "blur", "fill": "crop"}
+    assert plans[2]["still"] and plans[2]["hold_seconds"] == 4
+    assert all("-stream_loop" not in args for args in calls)
+    assert "fill_02.mp4" in " ".join(map(str, calls[1]))

@@ -127,3 +127,16 @@ def test_output_path_finds_video_rendered_with_legacy_name(tmp_path):
     legacy = out_dir / "20260102-030405_old-title.mp4"
     legacy.write_bytes(b"mp4")
     assert ws.output_path(out_dir) == legacy
+
+
+def test_broll_requires_recorded_fill_clips(tmp_path):
+    ws = Workspace.create(tmp_path, "fill")
+    write_json(ws.script, {"title": "Fill", "scenes": [{"narration": "a", "visual_keyword": "b"}]})
+    ws.clip(1).write_bytes(b"video")
+    write_json(ws.sources, [{"scene_index": 1, "provider": "pexels", "video_id": "1"}])
+    assert ws.done("broll")  # legacy record without a fill
+    write_json(ws.sources, [{"scene_index": 1, "provider": "pexels", "video_id": "1",
+                             "fill": {"provider": "pexels", "video_id": "2"}}])
+    assert not ws.done("broll")
+    ws.path("clips/fill_01.mp4").write_bytes(b"video")
+    assert ws.done("broll")

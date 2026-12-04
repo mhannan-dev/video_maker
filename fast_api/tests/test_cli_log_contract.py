@@ -28,6 +28,7 @@ def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
         ws.voiceover.touch()
     def render():
         output.touch()
+        ws.output_srt(tmp_path / "output").touch()  # the real render writes the sidecar SRT
         ws.set_render_fingerprint(render_fingerprint(Settings()))
     stages["broll"].side_effect = broll
     stages["voiceover"].side_effect = speech

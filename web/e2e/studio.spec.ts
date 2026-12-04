@@ -31,6 +31,11 @@ test("create a video, finish all steps, play and download through the range prox
   await expect(page.getByText(/· 25 fps ·/)).toBeVisible();
   await expect(page.getByText(/Subtle effects/)).toBeVisible();
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+  // The fake pipeline writes a sample quality report with one warning.
+  const quality=page.getByRole("region",{name:"Quality checks"});
+  await expect(quality).toBeVisible();
+  await expect(quality.getByText("1 warning",{exact:true})).toBeVisible();
+  await expect(quality.getByText("Short footage")).toBeVisible();
   // Subtitles are off by default, so that step is skipped rather than done.
   await expect(page.locator(".step-list").getByText("done",{exact:true})).toHaveCount(4);
   await expect(page.locator(".step-list").getByText("skipped",{exact:true})).toHaveCount(1);

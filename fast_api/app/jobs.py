@@ -229,6 +229,7 @@ class JobStore:
                 "keyword":record.get("keyword", ""),
                 "file":record.get("file"),
                 "license_url":record.get("license_url"),
+                "kind":record.get("kind", "video"),
             })
         if any(not isinstance(row["scene"], int) for row in rows):
             raise ValueError("Source records must include an integer scene index")
@@ -253,6 +254,7 @@ class JobStore:
             "keyword":record.keyword,
             **({"file":record.file} if record.file is not None else {}),
             **({"license_url":record.license_url} if record.license_url is not None else {}),
+            "kind":record.kind,
         } for record in records]
         try:
             manifest = read_json(self.workspace(job_id).sources)
@@ -268,6 +270,10 @@ class JobStore:
                 cutaway = public_cutaway(saved.get("cutaway"))
                 if cutaway is not None:
                     item["cutaway"] = cutaway
+                # Fill clips share the cutaway credit whitelist (same fields and URL checks).
+                fill = public_cutaway(saved.get("fill"))
+                if fill is not None:
+                    item["fill"] = fill
         except (KeyError,OSError,ValueError,TypeError):
             pass
         return result

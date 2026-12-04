@@ -8,6 +8,7 @@ import sys
 from .broll import source_broll
 from .config import (
     CANVAS_FORMATS,
+    FRAME_FITS,
     FRAME_RATES,
     SUB_HIGHLIGHT_COLORS,
     SUB_POSITIONS,
@@ -61,6 +62,8 @@ def parser():
     result.add_argument("--language")
     result.add_argument("--effects", choices=("off", "subtle"), dest="effects_mode",
                         help="Automatic editorial effects (default: EFFECTS_MODE or off)")
+    result.add_argument("--frame-fit", choices=FRAME_FITS, dest="frame_fit",
+                        help="Framing for footage that doesn't match the canvas (default: FRAME_FIT or auto)")
     result.add_argument("--stock-search-mode", choices=("standard","intelligent"))
     result.add_argument("--stock-search-model")
     result.add_argument("--stock-max-queries", type=int)
@@ -99,7 +102,7 @@ def parser():
 
 def settings_overrides(args):
     return {"target_duration": args.duration, "video_format": args.format,
-            "effects_mode": args.effects_mode,
+            "effects_mode": args.effects_mode, "frame_fit": args.frame_fit,
             "stock_search_mode":args.stock_search_mode, "stock_search_model":args.stock_search_model,
             "stock_max_queries":args.stock_max_queries, "stock_max_candidates":args.stock_max_candidates,
             "stock_min_short_side":args.stock_min_short_side,
@@ -130,10 +133,10 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         )
     if needed("script") and not settings.deepseek_api_key:
         problems.append("DEEPSEEK_API_KEY is required")
-    if (needed("broll") and not settings.pexels_api_key
-            and not settings.pixabay_api_key and not settings.unsplash_access_key):
+    has_stock_provider = bool(settings.pexels_api_key or settings.pixabay_api_key or settings.unsplash_access_key)
+    if (needed("broll") and not has_stock_provider and not settings.fallback_cards):
         problems.append("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
-    if needed("broll") and settings.stock_search_mode == "intelligent":
+    if needed("broll") and settings.stock_search_mode == "intelligent" and has_stock_provider:
         from .stock_embeddings import embedding_ready
         if not settings.deepseek_api_key:
             problems.append("DEEPSEEK_API_KEY is required for intelligent stock search")
@@ -156,9 +159,9 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
             )
     if not ffmpeg_available():
         problems.append("FFmpeg must be installed and available on PATH")
-    elif (settings.subtitles_enabled or settings.effects_mode == "subtle") and not has_subtitles_filter():
-        problems.append("FFmpeg must include the subtitles filter (libass)")
-    if settings.language == "bn" and (settings.subtitles_enabled or settings.effects_mode == "subtle"):
+    elif (settings.subtitles_enabled or settings.effects_mode == "subtle" or settings.fallback_cards) and not has_subtitles_filter():
+        problems.append("FFmpeg must include the subtitles filter (libass) for captions, text cards, or subtle effects")
+    if settings.language == "bn" and (settings.subtitles_enabled or settings.effects_mode == "subtle" or settings.fallback_cards):
         root = Path(project_root) if project_root is not None else (
             workspace.root.parents[2] if workspace is not None else PROJECT_ROOT
         )

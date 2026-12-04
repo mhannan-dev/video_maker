@@ -84,6 +84,9 @@ class JobRunner:
             # Always explicit: a job keeps its stored rate even if FRAME_RATE changes later.
             "--fps", str(options.get("frame_rate", 30)),
             "--effects", options.get("effects_mode", "off")]
+        if options.get("frame_fit") is not None:
+            # Legacy jobs without a stored choice use the installation default.
+            command += ["--frame-fit", options["frame_fit"]]
         command += ["--stock-search-mode",options.get("stock_search_mode","standard"),
                     "--stock-search-model",options.get("stock_search_model","deepseek-flash"),
                     "--stock-max-queries",str(options.get("stock_max_queries",3)),

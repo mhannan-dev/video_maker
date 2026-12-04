@@ -2,6 +2,8 @@
 
 ## Context
 
+Text cards and data-graphic text should share the libass text helper introduced by `add-visual-fallbacks`.
+
 See `proposal.md` for motivation, and `specs/` for behaviour contracts.
 
 The pipeline today runs five file-based steps (`script → broll → voiceover → subtitles → render`) from `pipeline/cli.py`. Their completion is decided by `Workspace.done()`. The script is `{title, scenes:[{narration, visual_keyword}]}`, validated in `script_gen.validate_script` with a retry loop. `render.render_video` makes three FFmpeg passes:

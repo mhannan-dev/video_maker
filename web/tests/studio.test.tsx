@@ -157,7 +157,7 @@ test("conditional setup warnings follow the selected narration and subtitle mode
   fireEvent.click(screen.getByRole("switch",{name:/Choose voice provider/}));
   fireEvent.change(screen.getByLabelText("Voice provider"),{target:{value:"elevenlabs"}});
   expect(screen.getByText("Set ELEVENLABS_API_KEY in .env")).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+  fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
   expect(screen.getByText("Install FFmpeg with the subtitles filter")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("switch",{name:/Voiceover/}));
   expect(screen.queryByText("Set ELEVENLABS_API_KEY in .env")).not.toBeInTheDocument();
@@ -281,12 +281,83 @@ test("setup shows readiness and fix hints",()=>{
 test.each([false,true])("new videos default to no subtitles and allow opt-in: %s",async(enabled)=>{
  const request=vi.spyOn(client,"api").mockResolvedValue(base);
  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
- expect(screen.getByLabelText("Subtitles")).toHaveValue("disabled");
- if(enabled) fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+ expect(screen.getByRole("switch",{name:/Subtitles/})).not.toBeChecked();
+ if(enabled) fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean"}});
  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
  await waitFor(()=>expect(request).toHaveBeenCalled());
- expect(JSON.parse(request.mock.calls[0][1]!.body as string).subtitles_enabled).toBe(enabled);
+ const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
+ expect(payload.subtitles_enabled).toBe(enabled);
+ if(!enabled) expect(payload).not.toHaveProperty("subtitle_style");
+});
+
+test("caption controls are hidden when off and send only changed fields",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.queryByLabelText("Caption style")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
+  expect(screen.getByLabelText("Caption style")).toHaveValue("outline");
+  fireEvent.change(screen.getByLabelText("Caption style"),{target:{value:"box"}});
+  fireEvent.change(screen.getByLabelText("Caption position"),{target:{value:"top"}});
+  fireEvent.change(screen.getByLabelText("Caption size"),{target:{value:"large"}});
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
+  expect(payload.subtitle_style).toBe("box");
+  expect(payload.subtitle_position).toBe("top");
+  expect(payload.subtitle_size).toBe("large");
+  expect(payload).not.toHaveProperty("subtitle_color");
+  expect(payload).not.toHaveProperty("subtitle_words");
+  expect(payload).not.toHaveProperty("burn_subtitles");
+});
+
+test("highlight colour appears only for highlight and burn delivery is sent",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
+  expect(screen.queryByLabelText("Highlight colour")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Caption style"),{target:{value:"highlight"}});
+  expect(screen.getByLabelText("Highlight colour")).toHaveValue("yellow");
+  fireEvent.change(screen.getByLabelText("Highlight colour"),{target:{value:"cyan"}});
+  fireEvent.change(screen.getByLabelText("Text colour"),{target:{value:"yellow"}});
+  fireEvent.change(screen.getByLabelText("Words per caption"),{target:{value:"3"}});
+  fireEvent.click(screen.getByRole("switch",{name:/Burn into video/}));
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalled());
+  const payload=JSON.parse(request.mock.calls[0][1]!.body as string);
+  expect(payload.subtitle_style).toBe("highlight");
+  expect(payload.subtitle_highlight_color).toBe("cyan");
+  expect(payload.subtitle_color).toBe("yellow");
+  expect(payload.subtitle_words).toBe(3);
+  expect(payload.burn_subtitles).toBe(false);
+});
+
+test("caption preview reflects style, position, size and colours",()=>{
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
+  const caption=document.querySelector(".poster-caption");
+  expect(caption).toHaveClass("outline","bottom","medium","text-white");
+  fireEvent.change(screen.getByLabelText("Caption position"),{target:{value:"middle"}});
+  fireEvent.change(screen.getByLabelText("Caption size"),{target:{value:"large"}});
+  fireEvent.change(screen.getByLabelText("Text colour"),{target:{value:"yellow"}});
+  fireEvent.change(screen.getByLabelText("Caption style"),{target:{value:"highlight"}});
+  expect(caption).toHaveClass("highlight","middle","large","text-yellow","highlight-yellow");
+  expect(caption).toHaveTextContent("Speak with confidence");
+});
+
+test("job detail shows caption settings and a subtitle download",()=>{
+  const job={...base,status:"succeeded" as const,output_file:"video.mp4",options:{...base.options,subtitles_enabled:true,subtitle_style:"highlight" as const,subtitle_position:"top" as const,subtitle_size:"large" as const,subtitle_color:"yellow" as const,subtitle_highlight_color:"green" as const,subtitle_words:3,burn_subtitles:false}};
+  render(<JobView job={job} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/Subtitles: Highlight, top, large, yellow, 3 words, file only/)).toBeInTheDocument();
+  expect(screen.getByRole("link",{name:"Download SRT"})).toHaveAttribute("href",`/api/jobs/${job.id}/subtitles`);
+});
+
+test("job detail labels subtitles off without a download",()=>{
+  render(<JobView job={{...base,status:"succeeded",output_file:"video.mp4"}} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/Subtitles: off/)).toBeInTheDocument();
+  expect(screen.queryByRole("link",{name:"Download SRT"})).not.toBeInTheDocument();
 });
 
 test("voiceover defaults on for legacy options and disabling it locks subtitles while keeping BGM independent",async()=>{
@@ -294,17 +365,17 @@ test("voiceover defaults on for legacy options and disabling it locks subtitles 
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
   const voiceover=screen.getByRole("switch",{name:/Voiceover/});
   expect(voiceover).toBeChecked();
-  fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+  fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
   fireEvent.change(screen.getByLabelText(/Background music/),{target:{value:"music.mp3"}});
   fireEvent.click(voiceover);
   expect(screen.queryByLabelText("Narration voice")).not.toBeInTheDocument();
   expect(screen.queryByRole("switch",{name:/Choose voice provider/})).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Subtitles")).toBeDisabled();
-  expect(screen.getByLabelText("Subtitles")).toHaveValue("disabled");
+  expect(screen.getByRole("switch",{name:/Subtitles/})).toBeDisabled();
+  expect(screen.getByRole("switch",{name:/Subtitles/})).not.toBeChecked();
   expect(screen.getByLabelText(/Background music/)).toBeEnabled();
   fireEvent.click(voiceover);
-  expect(screen.getByLabelText("Subtitles")).toBeEnabled();
-  expect(screen.getByLabelText("Subtitles")).toHaveValue("disabled");
+  expect(screen.getByRole("switch",{name:/Subtitles/})).toBeEnabled();
+  expect(screen.getByRole("switch",{name:/Subtitles/})).not.toBeChecked();
   fireEvent.click(voiceover);
   fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"A quiet ocean"}});
   fireEvent.click(screen.getByRole("button",{name:"Create video"}));
@@ -329,7 +400,7 @@ test("BGM copy and caption preview reflect the selected mode",()=>{
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
   expect(screen.queryByText("CAPTION PREVIEW")).not.toBeInTheDocument();
   expect(screen.getByRole("option",{name:"No music · Voiceover only"})).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Subtitles"),{target:{value:"enabled"}});
+  fireEvent.click(screen.getByRole("switch",{name:/Subtitles/}));
   expect(screen.getByText("CAPTION PREVIEW")).toBeInTheDocument();
   const voiceover=screen.getByRole("switch",{name:/Voiceover/});
   fireEvent.click(voiceover);

@@ -47,6 +47,12 @@ def public_ranking(value):
 def broll_inputs(script, settings):
     return {"script":script, "format":settings.video_format, "resolution":settings.output_resolution,
             "search":search_options(settings),
+            "providers":{"pexels":bool(settings.pexels_api_key),
+                         "pixabay":bool(settings.pixabay_api_key),
+                         "unsplash":bool(settings.unsplash_access_key)},
+            "visual_fallbacks":{"photos":settings.fallback_photos,
+                                "cards":settings.fallback_cards,
+                                "keyword":settings.fallback_keyword if not settings.fallback_cards else None},
             **({"effects":"subtle"} if settings.effects_mode == "subtle" else {})}
 
 

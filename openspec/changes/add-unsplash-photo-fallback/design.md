@@ -4,7 +4,7 @@
 
 See `proposal.md` for motivation. Today `pipeline/broll.py` builds a per-query provider tuple from `Settings.pexels_api_key` and `Settings.pixabay_api_key`, skips providers without a key, catches provider errors, and tests candidates until one downloads. `Workspace.clip(index)` is always `clips/scene_NN.mp4`, `done("broll")` requires one MP4 per scene, and `render.py` stream-loops each clip to the scene duration. `add-visual-fallbacks` is an unimplemented, separate change that will later add photo motion and text cards; this design must not block or duplicate it.
 
-Unsplash exposes photos only. Its public search endpoint is `GET https://api.unsplash.com/search/photos?query=…&per_page=…&orientation=…&content_filter=high`, authenticated with the access key, and it returns a bounded result list plus a `links.download_location` endpoint that API consumers must call when a photo is used. No HTTP route, database table or web contract is touched.
+Unsplash exposes photos only. Its public search endpoint is `GET https://api.unsplash.com/search/photos?query=…&per_page=…&orientation=…&content_filter=high`, authenticated with the access key, and it returns a bounded result list plus a `links.download_location` endpoint that API consumers must call when a photo is used. `add-visual-fallbacks` places this existing MP4-converted Unsplash photo after Pexels/Pixabay photo tiers for a query. No HTTP route, database table or web contract is touched.
 
 ## Goals / Non-Goals
 

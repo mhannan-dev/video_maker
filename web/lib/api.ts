@@ -1,4 +1,4 @@
-import type {Job} from "./types";
+import type {Job,QaReport} from "./types";
 
 export class ApiUnreachable extends Error {
   constructor(){super("Backend not running — start it with .\\run.ps1"); this.name="ApiUnreachable";}
@@ -42,3 +42,8 @@ export const activeRefresh=(value?:Job|Job[])=>{
 };
 export const videoUrl=(id:string,download=false)=>`/api/jobs/${encodeURIComponent(id)}/video${download?"?download=1":""}`;
 export const subtitleUrl=(id:string)=>`/api/jobs/${encodeURIComponent(id)}/subtitles`;
+/** The job's quality report, or null when it has none (404). */
+export async function qaReport(path:string):Promise<QaReport|null>{
+  try {return await api<QaReport>(path);}
+  catch(error){if(error instanceof ActionError&&error.status===404)return null; throw error;}
+}

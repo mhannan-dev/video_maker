@@ -173,6 +173,35 @@ class Workspace:
     def clip(self, index: int) -> Path:
         return self.root / f"clips/scene_{index:02d}.mp4"
 
+    def photo(self, index: int) -> Path:
+        return self.root / f"clips/scene_{index:02d}.jpg"
+
+    def visual(self, index: int):
+        """Resolve a scene's stored visual kind and local path; old records are videos."""
+        try:
+            records = read_json(self.sources)
+            record = next(item for item in records if item.get("scene_index") == index)
+        except (OSError, ValueError, TypeError, StopIteration, AttributeError):
+            raise ValueError(f"No valid source record for scene {index}") from None
+        kind = record.get("kind", "video")
+        relative = record.get("file")
+        if kind == "card":
+            return kind, None
+        if kind not in {"video", "photo"}:
+            raise ValueError(f"Invalid visual record for scene {index}")
+        if relative is None:
+            path = self.photo(index) if kind == "photo" else self.clip(index)
+        elif isinstance(relative, str):
+            path = self.path(relative)
+        else:
+            raise ValueError(f"Invalid visual path for scene {index}")
+        clips_dir = (self.root / "clips").resolve()
+        path = path.resolve()
+        expected_suffix = ".jpg" if kind == "photo" else ".mp4"
+        if path.parent != clips_dir or path.suffix.lower() != expected_suffix:
+            raise ValueError(f"Invalid visual path for scene {index}")
+        return kind, path
+
     def audio(self, index: int) -> Path:
         return self.root / f"audio/scene_{index:02d}.mp3"
 
@@ -310,7 +339,18 @@ class Workspace:
                                 or not public_cutaway(item["cutaway"])
                                 or not cutaway_path(self, index).is_file()):
                             return False
-            return all(self.clip(i).is_file() for i in range(1, count + 1))
+            # A recorded fill clip must still exist; records made before fill clips have none.
+            for item in sources:
+                if isinstance(item, dict) and item.get("fill"):
+                    index = item.get("scene_index")
+                    if (not isinstance(index, int) or not 1 <= index <= count
+                            or not self.path(f"clips/fill_{index:02d}.mp4").is_file()):
+                        return False
+            try:
+                return all(kind == "card" or (path is not None and path.is_file())
+                           for kind, path in (self.visual(i) for i in range(1, count + 1)))
+            except ValueError:
+                return False
 
         if step == "voiceover":
             script = self._read_valid_script()

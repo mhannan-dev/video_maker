@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--language")
     parser.add_argument("--stock-search-mode", default="standard")
     parser.add_argument("--effects", choices=("off", "subtle"), default="off")
+    parser.add_argument("--frame-fit", choices=("auto", "crop", "blur"))
     parser.add_argument("--stock-search-model")
     parser.add_argument("--stock-max-queries")
     parser.add_argument("--stock-max-candidates")
@@ -106,6 +107,15 @@ def main():
                 shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), output)
                 if not args.no_subtitles and args.voiceover_enabled:
                     atomic_write(workspace.output_srt(output_dir), workspace.subtitles.read_text())
+                # A sample quality report so the studio and e2e tests have a warning to show.
+                write_json(workspace.path("qa.json"), {
+                    "version": 1, "status": "warnings", "created_at": "2026-12-04T10:00:00+00:00",
+                    "checks": [
+                        {"id": "duration", "ok": True, "message": "Length matches the narration and scenes."},
+                        {"id": "held_scene", "ok": False,
+                         "message": "Scene 1 footage was too short; its last frame is held for 0.5s.",
+                         "details": {"scene": 1, "value": 0.5}},
+                    ]})
             print(f"INFO Finished step {step}", file=sys.stderr, flush=True)
         print(workspace.output_path(output_dir), flush=True)
         return 0

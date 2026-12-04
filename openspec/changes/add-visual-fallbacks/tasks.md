@@ -44,11 +44,11 @@
 ## 5. Web UI
 
 - [ ] 5.1 Add `kind` to `Source` in `web/lib/types.ts` and widen `provider` to include `"generated"`. Label rows in "Behind the footage" in `web/components/studio.tsx`: "Photo" for photos, and "Text card · no footage found" with no links for cards. Verify `web/tests/studio.test.tsx` cases for a video row, a photo row with a licence link, and a card row without links.
-- [ ] 5.2 Document the fallback order and the four settings in README.md, replacing the description of the generic fallback keyword. Verify by reading the diff.
+- [x] 5.2 Document the fallback order and the four settings in README.md, replacing the description of the generic fallback keyword. Verify by reading the diff.
 - [ ] 5.3 Verify that `npm test` (from PowerShell), `npm run lint`, `npm run build` and `npx playwright test` pass in `web/`. Report any failure that comes from outside this change rather than editing it.
 
 ## 6. Integration and review
 
-- [ ] 6.1 Run `openspec validate add-visual-fallbacks --strict` and verify that it passes.
-- [ ] 6.2 Add a one-line coordination note to the design.md of `add-clip-review` (photo and card records; a swap sets `kind: "video"`) and of `add-data-graphics` (share the libass text helper). Verify by reading both diffs.
+- [x] 6.1 Run `openspec validate add-visual-fallbacks --strict` and verify that it passes.
+- [x] 6.2 Add a one-line coordination note to the design.md of `add-clip-review` (photo and card records; a swap sets `kind: "video"`) and of `add-data-graphics` (share the libass text helper). Verify by reading both diffs.
 - [ ] 6.3 Human review: in the real pipeline, run a topic whose keywords are known to be rare (for example a specific Bangladeshi local subject). Check that photo scenes move smoothly without jitter, that cards are readable and correctly shaped in Bangla and English, that no footage repeats, and that "Behind the footage" labels match what was rendered.

@@ -1,7 +1,7 @@
 """Stock provider clients, fallback search, and provenance records."""
 from dataclasses import asdict, dataclass
 import logging
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, urlencode, urlunparse, parse_qsl
 import re
 from pathlib import Path
 
@@ -23,7 +23,7 @@ LICENSE_URLS = {
 
 
 @dataclass
-class Clip:
+class Visual:
     provider: str
     video_id: str
     page_url: str
@@ -37,6 +37,12 @@ class Clip:
     duration: float = 0
     ranking: dict | None = None
     download_location: str = ""
+    kind: str = "video"
+
+
+# Existing stock-search and effect helpers import Clip. Keep the alias while the
+# pipeline moves to the more accurate Visual name.
+Clip = Visual
 
 
 def page_description(url):
@@ -95,6 +101,59 @@ def search_pixabay(keyword, key, settings):
                 str(video.get("tags") or page_description(video.get("pageURL","")))[:2000],
                 chosen.get("fps",0),video.get("duration",0)))
     return _rank(clips, settings.resolution)
+
+
+def _photo_rendition(url, resolution):
+    width, height = resolution
+    params = dict(parse_qsl(urlparse(url).query, keep_blank_values=True))
+    params.update(auto="compress", cs="tinysrgb", q="85")
+    params["h" if height > width else "w"] = str(round(max(width, height) * 1.5))
+    parsed = urlparse(url)
+    return urlunparse(parsed._replace(query=urlencode(params)))
+
+
+def search_pexels_photos(keyword, key, settings):
+    response = requests.get("https://api.pexels.com/v1/search",
+        headers={"Authorization": key}, params={"query": keyword,
+        "orientation": settings.stock_orientation, "per_page": 10}, timeout=TIMEOUT)
+    response.raise_for_status()
+    photos = []
+    for photo in response.json().get("photos", []):
+        if not isinstance(photo, dict) or not photo.get("id"):
+            continue
+        src = photo.get("src") or {}
+        url, width, height = src.get("original"), photo.get("width"), photo.get("height")
+        if (not isinstance(url, str) or not url.startswith(("https://", "http://"))
+                or not isinstance(width, int) or not isinstance(height, int)
+                or width <= 0 or height <= 0):
+            continue
+        photos.append(Visual("pexels", str(photo["id"]), photo.get("url", ""),
+            photo.get("photographer", ""), keyword, _photo_rendition(url, settings.resolution),
+            width, height, str(photo.get("alt") or photo.get("photographer") or "")[:2000],
+            kind="photo"))
+    return _rank(photos, settings.resolution)
+
+
+def search_pixabay_photos(keyword, key, settings):
+    response = requests.get("https://pixabay.com/api/",
+        params={"key": key, "q": keyword, "image_type": "photo",
+        "orientation": {"landscape":"horizontal", "portrait":"vertical"}.get(
+            settings.stock_orientation, "horizontal"), "safesearch":"true", "per_page":10},
+        timeout=TIMEOUT)
+    response.raise_for_status()
+    photos = []
+    for photo in response.json().get("hits", []):
+        if not isinstance(photo, dict) or not photo.get("id"):
+            continue
+        url, width, height = photo.get("largeImageURL"), photo.get("imageWidth"), photo.get("imageHeight")
+        if (not isinstance(url, str) or not url.startswith(("https://", "http://"))
+                or not isinstance(width, int) or not isinstance(height, int)
+                or width <= 0 or height <= 0):
+            continue
+        photos.append(Visual("pixabay", str(photo["id"]), photo.get("pageURL", ""),
+            photo.get("user", ""), keyword, url, width, height,
+            str(photo.get("tags") or "")[:2000], kind="photo"))
+    return _rank(photos, settings.resolution)
 
 
 def _unsplash_headers(key):
@@ -165,7 +224,7 @@ def download(url, path, expected_type=None):
                                 size += len(chunk)
                     expected = response.headers.get("Content-Length")
                     if not size or (expected and not response.headers.get("Content-Encoding") and size != int(expected)):
-                        raise IOError("Empty or truncated stock video download")
+                        raise IOError("Empty or truncated stock media download")
             return
         except (requests.RequestException, OSError, ValueError):
             if attempt == 1:
@@ -180,31 +239,62 @@ def stock_providers(settings):
 
 def source_scene(scene, index, settings, used, unusable=frozenset()):
     keyword = scene["visual_keyword"].strip()
-    keywords = list(dict.fromkeys([keyword, keyword.split()[0], settings.fallback_keyword]))
-    duplicate = None
-    for query in keywords:
-        for key, search in stock_providers(settings):
-            if not key:
+    first_word = keyword.split()[0] if keyword.split() else keyword
+    tiers = [("video", keyword)]
+    if settings.fallback_photos:
+        tiers.append(("photo", keyword))
+    tiers.append(("video", first_word))
+    if settings.fallback_photos:
+        tiers.append(("photo", first_word))
+    if not settings.fallback_cards:
+        tiers.append(("video", settings.fallback_keyword))
+        if settings.fallback_photos:
+            tiers.append(("photo", settings.fallback_keyword))
+
+    tried, seen = [], set()
+    for kind, query in tiers:
+        query = str(query or "").strip()
+        key = (kind, query.casefold())
+        if not query or key in seen:
+            continue
+        seen.add(key)
+        tried.append(query)
+        providers = stock_providers(settings)[:2] if kind == "video" else stock_providers(settings)
+        for credential, video_search in providers:
+            if not credential:
                 continue
+            if kind == "video":
+                search = video_search
+            elif video_search is search_pexels:
+                search = search_pexels_photos
+            elif video_search is search_pixabay:
+                search = search_pixabay_photos
+            else:
+                search = search_unsplash
             try:
-                candidates = search(query, key, settings)
+                candidates = search(query, credential, settings)
             except (requests.RequestException, ValueError, KeyError, TypeError) as error:
-                logger.warning("Stock search failed for scene %s: %s", index, redact(error))
+                logger.warning("Stock %s search failed for scene %s: %s", kind, index, redact(error))
                 continue
-            for clip in candidates:
-                if (clip.provider, clip.video_id) in unusable:
-                    continue
-                if (clip.provider, clip.video_id) not in used:
-                    return clip
-                if duplicate is None:
-                    duplicate = clip
-    if duplicate is not None:
-        return duplicate
-    raise RuntimeError(f"No footage for scene {index}; keywords tried: {', '.join(keywords)}")
+            for visual in candidates:
+                if visual.kind == "video" and kind == "photo" and visual.provider != "unsplash":
+                    visual.kind = "photo"
+                identity = (visual.provider, visual.video_id)
+                if identity not in used and identity not in unusable:
+                    if visual.provider == "unsplash":
+                        logger.info("Scene %s: no Pexels/Pixabay video or photo for %r; using an Unsplash photo",
+                                    index, keyword)
+                    return visual
+
+    if settings.fallback_cards:
+        return Visual("generated", "", "", "", keyword, "", 0, 0,
+                      str(scene.get("narration", "")), kind="card")
+    raise RuntimeError(f"No footage for scene {index}; keywords tried: {', '.join(tried)}")
 
 
 def source_broll(script, settings, workspace):
-    if not any((settings.pexels_api_key, settings.pixabay_api_key, settings.unsplash_access_key)):
+    has_provider = any((settings.pexels_api_key, settings.pixabay_api_key, settings.unsplash_access_key))
+    if not has_provider and not settings.fallback_cards:
         raise ValueError("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     # A previous manifest must not make a partially rebuilt stage look complete.
     workspace.sources.unlink(missing_ok=True)
@@ -218,7 +308,7 @@ def source_broll(script, settings, workspace):
         embedder = LocalEmbedder(PROJECT_ROOT)
     for index, scene in enumerate(script["scenes"], 1):
         unusable = set()
-        if settings.stock_search_mode == "intelligent":
+        if settings.stock_search_mode == "intelligent" and has_provider:
             from .stock_search import intelligent_candidates
             candidates = intelligent_candidates(scene,index,settings,workspace,used,previous,embedder)
             for clip in candidates:
@@ -234,21 +324,41 @@ def source_broll(script, settings, workspace):
                     workspace.clip(index).unlink(missing_ok=True)
                     logger.warning("Scene %s: ranked clip unusable; trying the next candidate",index)
             else:
-                raise RuntimeError(f"No downloadable ranked footage for scene {index}")
+                logger.info("Scene %s: intelligent video candidates unavailable; using configured visual fallback", index)
+                clip = _source_standard_scene(scene, index, settings, workspace, used, unusable)
         else:
             clip = _source_standard_scene(scene,index,settings,workspace,used,unusable)
         previous = clip
-        used.add((clip.provider, clip.video_id))
+        if clip.kind != "card":
+            used.add((clip.provider, clip.video_id))
         record = asdict(clip)
         record.pop("download_url")
         record.pop("download_location", None)
         if record.get("ranking") is None:
             record.pop("ranking",None)
-        record.update(scene_index=index, file=f"clips/scene_{index:02d}.mp4",
-            license_url=LICENSE_URLS[clip.provider])
+        file = f"clips/scene_{index:02d}.mp4" if clip.kind == "video" else f"clips/scene_{index:02d}.jpg"
+        record.update(scene_index=index)
+        if clip.kind != "card":
+            record.update(file=file, license_url=LICENSE_URLS[clip.provider])
+        else:
+            for field in ("download_url", "width", "height", "fps", "duration", "ranking"):
+                record.pop(field, None)
+            record.pop("description", None)
+            record.update(provider="generated", video_id="", page_url="", author="", keyword=scene["visual_keyword"])
+            logger.info("Scene %s: no video or photo for %r; using a text card", index, scene["visual_keyword"])
+        if clip.kind == "photo":
+            logger.info("Scene %s: no video for %r; using %s photo %s", index,
+                        scene["visual_keyword"], clip.provider, clip.video_id)
+        from .scene_fill import attach_fill
+        # Intelligent mode reuses its ranked list; standard mode searches again.
+        ranked = candidates if settings.stock_search_mode == "intelligent" and has_provider else None
+        attach_fill(record, clip, scene, script, index, settings, workspace, used, ranked)
         records.append(record)
     from .effects import source_cutaways
     source_cutaways(script, settings, workspace, records, used)
+    card_count = sum(record.get("kind") == "card" for record in records)
+    if card_count:
+        logger.warning("%s of %s scenes used text cards", card_count, len(records))
     write_json(workspace.sources, records)
     from .stock_search import broll_inputs
     write_json(workspace.path("broll_inputs.json"),broll_inputs(script,settings))
@@ -256,6 +366,11 @@ def source_broll(script, settings, workspace):
 
 
 def download_visual(clip, index, settings, workspace):
+    if clip.kind == "card":
+        return
+    if clip.kind == "photo":
+        download(clip.download_url, workspace.photo(index), expected_type="image/")
+        return
     if clip.provider != "unsplash":
         download(clip.download_url, workspace.clip(index))
         return

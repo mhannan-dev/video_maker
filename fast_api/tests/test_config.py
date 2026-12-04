@@ -295,3 +295,11 @@ def test_frame_rate_rejects_unknown_values(value):
 def test_frame_rate_rejects_direct_construction():
     with pytest.raises(ValueError, match="FRAME_RATE"):
         Settings(frame_rate=48)
+
+
+def test_frame_fit_default_values_and_rejection():
+    assert Settings().frame_fit == "auto"
+    for value in ("auto", "crop", "blur"):
+        assert Settings.load(None, environ={"FRAME_FIT": value}).frame_fit == value
+    with pytest.raises(ValueError, match="FRAME_FIT"):
+        Settings.load(None, environ={"FRAME_FIT": "stretch"})

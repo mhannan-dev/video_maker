@@ -36,7 +36,7 @@
 - [ ] 7.1 Document the caption options, their `.env` keys and CLI flags, the SRT file, and the fallback for old workspaces in `README.md`; verify the documented commands run as written.
 - [ ] 7.2 Run the full backend `pytest` and frontend `npm test`, `npm run lint`, `npm run build`; verify all pass.
 - [ ] 7.3 Render three short real videos (landscape outline bottom, vertical highlight middle large, landscape box top with file-only delivery) and check readability, highlight timing and the SRT import into a player (human review).
-- [ ] 7.4 Run `openspec validate add-subtitle-options --strict`; verify it passes.
+- [x] 7.4 Run `openspec validate add-subtitle-options --strict`; verify it passes.
 
 ## Workflow follow-up
 

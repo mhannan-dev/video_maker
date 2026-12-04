@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -34,6 +35,7 @@ CANVAS_FORMATS = {
 }
 FRAME_RATES = (24, 25, 30, 60)
 EFFECTS_MODES = {"off": "Off", "subtle": "Subtle"}
+FRAME_FITS = ("auto", "crop", "blur")
 SUB_STYLES = {"outline": "Outline", "box": "Box", "highlight": "Highlight"}
 SUB_POSITIONS = {"bottom": "Bottom", "middle": "Middle", "top": "Top"}
 SUB_SIZES = {"small": 18, "medium": 24, "large": 32}
@@ -105,6 +107,8 @@ def _coerce_value(field_name: str, raw: Any) -> Any:
         "burn_subtitles",
         "voiceover_enabled",
         "verify_tts_language",
+        "fallback_photos",
+        "fallback_cards",
     }:
         if isinstance(raw, bool):
             return raw
@@ -180,6 +184,7 @@ class Settings:
     output_resolution: str = "1080p"
     frame_rate: int = 30
     effects_mode: str = "off"
+    frame_fit: str = "auto"
     bgm_volume: float = 0.15
     sub_font: str = ""
     sub_font_bn: str = ""
@@ -192,6 +197,10 @@ class Settings:
     sub_highlight_color: str = "yellow"
     burn_subtitles: bool = True
     fallback_keyword: str = "nature"
+    fallback_photos: bool = True
+    fallback_cards: bool = True
+    card_background: str = "#1F2433"
+    card_text_color: str = "#FFFFFF"
     stock_search_mode: str = "standard"
     stock_search_model: str = "deepseek-flash"
     stock_max_queries: int = 3
@@ -219,6 +228,12 @@ class Settings:
             raise ValueError("STOCK_SEARCH_MODE must be standard or intelligent")
         if self.effects_mode not in EFFECTS_MODES:
             raise ValueError("EFFECTS_MODE must be off or subtle")
+        for name in ("card_background", "card_text_color"):
+            value = getattr(self, name)
+            if not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+                raise ValueError(f"{name.upper()} must be a #RRGGBB colour, got {value!r}")
+        if self.frame_fit not in FRAME_FITS:
+            raise ValueError("FRAME_FIT must be auto, crop or blur")
         if not self.stock_search_model.strip():
             raise ValueError("STOCK_SEARCH_MODEL must not be empty")
         for field, low, high in (("stock_max_queries",1,3),("stock_max_candidates",1,60),

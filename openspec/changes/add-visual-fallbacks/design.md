@@ -40,7 +40,7 @@ if not cards: tiers += [("video", FALLBACK_KEYWORD), ("photo", FALLBACK_KEYWORD)
 ```
 
 - Photo tiers are dropped when `FALLBACK_PHOTOS=false`. A tier whose query duplicates an earlier one is skipped, so a single-word keyword is searched only once per kind.
-- Each tier tries Pexels, then Pixabay. A provider with no key is skipped. A provider error is logged and skipped, as today.
+- Video tiers try Pexels, then Pixabay. Photo tiers try Pexels, Pixabay, then the existing Unsplash provider; Unsplash remains converted to a short MP4 for compatibility with its download-notification contract. A provider with no key is skipped. A provider error is logged and skipped, as today.
 - The first candidate not in `used` and not in `unusable` (a failed download) is returned.
 - If nothing is found and cards are on, a `Visual(kind="card", …)` is returned. Otherwise the function raises `No footage for scene N; keywords tried: …`.
 - **Why tiered, not "all videos first":** a photo of the exact subject is more relevant than a video of the keyword's first word. For example, "chemical ripened mango" → "chemical" gives lab footage.
@@ -154,6 +154,6 @@ The lines follow the existing log format, so the job log on the web page shows t
 
 ## Migration Plan
 
-- Deploy the Alembic migration `0003_add_source_kind` with the code; it is additive, with a server default.
+- Deploy the Alembic migration `0003_add_source_kind` with the code; it is additive, with a server default. The later timeline/licence change uses migration `0004` to avoid revision collisions.
 - Existing workspaces and resumed jobs keep working: records without `kind` mean video.
 - Rollback: downgrade drops the column. Workspaces that contain photo or card records would then have to re-run B-roll on resume, because the old `done("broll")` expects every `scene_NN.mp4`. The runner already re-runs a step that isn't done.

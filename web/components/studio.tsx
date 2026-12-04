@@ -2,10 +2,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api, FieldErrors, subtitleUrl, videoUrl } from "@/lib/api";
-import { STEPS, type Job, type JobStatus, type Source, type StudioOptions, type StatusItem, type StockSearchMode, type EffectsMode, type TTSProvider, type VideoFormat, type VideoResolution, type FrameRate, type CaptionStyle, type CaptionPosition, type CaptionSize, type CaptionTextColor, type CaptionHighlightColor, type CaptionDefaults } from "@/lib/types";
+import { STEPS, type Job, type QaReport, type JobStatus, type Source, type StudioOptions, type StatusItem, type StockSearchMode, type EffectsMode, type TTSProvider, type VideoFormat, type VideoResolution, type FrameRate, type CaptionStyle, type CaptionPosition, type CaptionSize, type CaptionTextColor, type CaptionHighlightColor, type CaptionDefaults } from "@/lib/types";
 import { Icon } from "./shell";
 import { AudioLibraryImport, type AudioTrack } from "./audio-library";
 import { CutawayCredit } from "./cutaway-credit";
+import { QualityChecks } from "./quality-checks";
 import { SourceRanking } from "./source-ranking";
 import { TOPIC_EXAMPLES, type TopicExample } from "@/lib/topic-examples";
 import { canvasFormats, canvasRatio } from "@/lib/canvas";
@@ -66,6 +67,42 @@ export function NewVideoForm({ options, status, onCreated }: { options: StudioOp
   const musicFiles = Array.from(new Set([...options.bgm_files, ...importedTracks.map(track => track.filename)]));
   const selectedMusic = importedTracks.find(track => track.filename === bgm);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
+  const captionOptions = options.captions;
+  const captionDefaults = captionOptions?.defaults ?? captionFallback;
+  const captionStyles = captionOptions?.styles ?? [
+    { value: "outline" as CaptionStyle, label: "Outline" },
+    { value: "box" as CaptionStyle, label: "Box" },
+    { value: "highlight" as CaptionStyle, label: "Highlight" },
+  ];
+  const captionPositions = captionOptions?.positions ?? [
+    { value: "bottom" as CaptionPosition, label: "Bottom" },
+    { value: "middle" as CaptionPosition, label: "Middle" },
+    { value: "top" as CaptionPosition, label: "Top" },
+  ];
+  const captionSizes = captionOptions?.sizes ?? [
+    { value: "small" as CaptionSize, label: "Small" },
+    { value: "medium" as CaptionSize, label: "Medium" },
+    { value: "large" as CaptionSize, label: "Large" },
+  ];
+  const captionTextColors = captionOptions?.text_colors ?? [
+    { value: "white" as CaptionTextColor, label: "White" },
+    { value: "yellow" as CaptionTextColor, label: "Yellow" },
+  ];
+  const captionHighlightColors = captionOptions?.highlight_colors ?? [
+    { value: "yellow" as CaptionHighlightColor, label: "Yellow" },
+    { value: "green" as CaptionHighlightColor, label: "Green" },
+    { value: "cyan" as CaptionHighlightColor, label: "Cyan" },
+  ];
+  const captionWordMin = captionOptions?.words_range.min ?? 1;
+  const captionWordMax = captionOptions?.words_range.max ?? 8;
+  const captionWords = Array.from({ length: captionWordMax - captionWordMin + 1 }, (_, index) => captionWordMin + index);
+  const [subtitleStyle, setSubtitleStyle] = useState<CaptionStyle>(captionDefaults.style);
+  const [subtitlePosition, setSubtitlePosition] = useState<CaptionPosition>(captionDefaults.position);
+  const [subtitleSize, setSubtitleSize] = useState<CaptionSize>(captionDefaults.size);
+  const [subtitleColor, setSubtitleColor] = useState<CaptionTextColor>(captionDefaults.text_color);
+  const [subtitleHighlightColor, setSubtitleHighlightColor] = useState<CaptionHighlightColor>(captionDefaults.highlight_color);
+  const [subtitleWords, setSubtitleWords] = useState(captionDefaults.words);
+  const [burnSubtitles, setBurnSubtitles] = useState(captionDefaults.burn);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   function applyExample(example: TopicExample) {
@@ -91,10 +128,20 @@ export function NewVideoForm({ options, status, onCreated }: { options: StudioOp
     if (topicLength > maxTopicLength) { setErrors({ topic: `Keep your topic within ${maxTopicLength} characters.` }); return; }
     if (searchUnavailable) { setErrors({stock_search_mode:"Prepare intelligent stock search in Setup first."}); return; }
     setErrors({}); setBusy(true);
+    const captionFields = subtitlesEnabled && voiceoverEnabled ? {
+      ...(subtitleStyle !== captionDefaults.style ? { subtitle_style: subtitleStyle } : {}),
+      ...(subtitlePosition !== captionDefaults.position ? { subtitle_position: subtitlePosition } : {}),
+      ...(subtitleSize !== captionDefaults.size ? { subtitle_size: subtitleSize } : {}),
+      ...(subtitleColor !== captionDefaults.text_color ? { subtitle_color: subtitleColor } : {}),
+      ...(subtitleStyle === "highlight" && subtitleHighlightColor !== captionDefaults.highlight_color ? { subtitle_highlight_color: subtitleHighlightColor } : {}),
+      ...(subtitleWords !== captionDefaults.words ? { subtitle_words: subtitleWords } : {}),
+      ...(burnSubtitles !== captionDefaults.burn ? { burn_subtitles: burnSubtitles } : {}),
+    } : {};
     const body = {
       topic: trimmedTopic, duration, format, resolution, frame_rate: frameRate, effects_mode: effectsMode, bgm, stock_search_mode: stockSearchMode,
       voiceover_enabled: voiceoverEnabled, subtitles_enabled: voiceoverEnabled && subtitlesEnabled,
       ...(voiceoverEnabled ? { voice, tts_provider: provider } : {}),
+      ...captionFields,
     };
     try { const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify(body) }); onCreated(job); }
     catch (error) { setErrors(error instanceof FieldErrors ? error.fields : { form: error instanceof Error ? error.message : "Couldn't create the video." }); }
@@ -128,10 +175,32 @@ export function NewVideoForm({ options, status, onCreated }: { options: StudioOp
           {!selected.configured && !options.fake_mode && !status.some(item => item.name === "ElevenLabs") && <p className="warning" role="alert">Add ELEVENLABS_API_KEY to .env to use ElevenLabs, then refresh this page.</p>}
         </>}
         <div className="field"><label htmlFor="bgm">Background music <span className="optional">OPTIONAL</span></label><select id="bgm" value={bgm} onChange={event => setBgm(event.target.value)} aria-invalid={!!errors.bgm}><option value="random">Surprise me · Random track</option><option value="none">{voiceoverEnabled ? "No music · Voiceover only" : "No music · Silent video"}</option>{musicFiles.map(file => <option value={file} key={file}>{importedTracks.find(track => track.filename === file)?.title || file}</option>)}</select>{errors.bgm && <p className="error-text" role="alert">{errors.bgm}</p>}<p className="field-hint">{voiceoverEnabled ? "Music automatically softens while your narrator speaks." : "Music plays on its own; choose No music for a silent video."}</p>{selectedMusic?.attribution && <div><label htmlFor="selected-attribution">Copy this attribution into your video description</label><textarea id="selected-attribution" readOnly value={selectedMusic.attribution} rows={3} /></div>}<AudioLibraryImport onImported={track => { setImportedTracks(items => [...items, track]); setBgm(track.filename); }} /></div>
-        <div className="field"><label htmlFor="subtitles">Subtitles</label><select id="subtitles" value={subtitlesEnabled ? "enabled" : "disabled"} disabled={!voiceoverEnabled} onChange={event => setSubtitlesEnabled(event.target.value === "enabled")}><option value="enabled">Generate subtitles</option><option value="disabled">No subtitles</option></select><p className="field-hint">{voiceoverEnabled ? "Turn off to skip transcription and create a video without captions." : "Subtitles require voiceover."}</p>{errors.subtitles_enabled && <p className="error-text" role="alert">{errors.subtitles_enabled}</p>}</div>
+        <fieldset className="field caption-fieldset"><legend>Subtitles</legend>
+          <label className="switch-row" htmlFor="subtitles">
+            <input id="subtitles" type="checkbox" role="switch" checked={subtitlesEnabled && voiceoverEnabled} disabled={!voiceoverEnabled} onChange={event => setSubtitlesEnabled(event.target.checked)} />
+            <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+            <span className="switch-text"><strong>Subtitles</strong><small>{voiceoverEnabled ? (subtitlesEnabled ? "Create captions and choose how they look." : "Skip transcription and create a video without captions.") : "Subtitles require voiceover."}</small></span>
+          </label>
+          {voiceoverEnabled && subtitlesEnabled && <div className="caption-controls">
+            <div className="field-row">
+              <div className="field"><label htmlFor="caption-style">Caption style</label><select id="caption-style" value={subtitleStyle} onChange={event => setSubtitleStyle(event.target.value as CaptionStyle)}>{captionStyles.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>{errors.subtitle_style && <p className="error-text" role="alert">{errors.subtitle_style}</p>}</div>
+              <div className="field"><label htmlFor="caption-position">Caption position</label><select id="caption-position" value={subtitlePosition} onChange={event => setSubtitlePosition(event.target.value as CaptionPosition)}>{captionPositions.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>{errors.subtitle_position && <p className="error-text" role="alert">{errors.subtitle_position}</p>}</div>
+            </div>
+            <div className="field-row">
+              <div className="field"><label htmlFor="caption-size">Caption size</label><select id="caption-size" value={subtitleSize} onChange={event => setSubtitleSize(event.target.value as CaptionSize)}>{captionSizes.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>{errors.subtitle_size && <p className="error-text" role="alert">{errors.subtitle_size}</p>}</div>
+              <div className="field"><label htmlFor="caption-color">Text colour</label><select id="caption-color" value={subtitleColor} onChange={event => setSubtitleColor(event.target.value as CaptionTextColor)}>{captionTextColors.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>{errors.subtitle_color && <p className="error-text" role="alert">{errors.subtitle_color}</p>}</div>
+            </div>
+            {subtitleStyle === "highlight" && <div className="field"><label htmlFor="caption-highlight-color">Highlight colour</label><select id="caption-highlight-color" value={subtitleHighlightColor} onChange={event => setSubtitleHighlightColor(event.target.value as CaptionHighlightColor)}>{captionHighlightColors.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select><p className="field-hint">Colour of the word being spoken.</p>{errors.subtitle_highlight_color && <p className="error-text" role="alert">{errors.subtitle_highlight_color}</p>}</div>}
+            <div className="caption-bottom-row">
+              <div className="field"><label htmlFor="caption-words">Words per caption</label><select id="caption-words" value={subtitleWords} onChange={event => setSubtitleWords(Number(event.target.value))}>{captionWords.map(value => <option key={value} value={value}>{value}</option>)}</select>{errors.subtitle_words && <p className="error-text" role="alert">{errors.subtitle_words}</p>}</div>
+              <div className="field caption-burn-field"><label className="switch-row" htmlFor="burn-subtitles"><input id="burn-subtitles" type="checkbox" role="switch" checked={burnSubtitles} onChange={event => setBurnSubtitles(event.target.checked)} /><span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span><span className="switch-text"><strong>Burn into video</strong><small>{burnSubtitles ? "Captions are baked into the MP4." : "Deliver an SRT file without burning captions."}</small></span></label>{errors.burn_subtitles && <p className="error-text" role="alert">{errors.burn_subtitles}</p>}</div>
+            </div>
+          </div>}
+          {errors.subtitles_enabled && <p className="error-text" role="alert">{errors.subtitles_enabled}</p>}
+        </fieldset>
         {errors.form && <p className="error-text" role="alert">{errors.form}</p>}
       </div><div className="form-footer"><span><Icon name="info" size={14} />Your finished video stays local.</span><button className="primary" type="submit" disabled={busy || searchUnavailable || (voiceoverEnabled && !selected.configured && !options.fake_mode)}>{busy ? "Creating your project…" : "Create video"}<Icon name="arrow" size={16} /></button></div>
-    </form><aside className="creative-aside"><div className="preview-caption"><span className="eyebrow">FROM IDEA TO FRAME</span><span className="small muted">A little inspiration</span></div><div className={`idea-poster ${format}`} aria-hidden="true"><div className="poster-orbit one" /><div className="poster-orbit two" /><div className="poster-top"><span>AI VIDEO MAKER</span><span>{canvasRatio(format)}</span></div><div className="poster-title">{topic.trim() || "Small ideas.\nBig perspectives."}</div><div className="poster-bottom"><span>YOUR NEXT STORY</span><Icon name="play" size={17} /></div></div>{subtitlesEnabled && <div className="preview-caption"><span className="eyebrow">CAPTION PREVIEW</span><span className="small muted">Your words, in sync with the story.</span></div>}<div className="workflow-guide"><h3>One idea. Five simple steps.</h3><p>A complete video, without the timeline.</p><ol>{STEPS.map((step, index) => <li key={step}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{stepLabels[step]}</strong><small>{["An original story, written for your topic", "Footage that brings the story to life", "Your chosen voice sets the tone", "Easy to follow, word by word", "Everything comes together"][index]}</small></div></li>)}</ol></div></aside></div>
+    </form><aside className="creative-aside"><div className="preview-caption"><span className="eyebrow">FROM IDEA TO FRAME</span><span className="small muted">A little inspiration</span></div><div className={`idea-poster ${format}`} aria-hidden="true"><div className="poster-orbit one" /><div className="poster-orbit two" /><div className="poster-top"><span>AI VIDEO MAKER</span><span>{canvasRatio(format)}</span></div><div className="poster-title">{topic.trim() || "Small ideas.\nBig perspectives."}</div><div className="poster-bottom"><span>YOUR NEXT STORY</span><Icon name="play" size={17} /></div>{subtitlesEnabled && <div className={`poster-caption ${subtitleStyle} ${subtitlePosition} ${subtitleSize} text-${subtitleColor}${subtitleStyle === "highlight" ? ` highlight-${subtitleHighlightColor}` : ""}`}>{subtitleStyle === "highlight" ? <>Speak with <span className="caption-active">confidence</span></> : "Speak with confidence"}</div>}</div>{subtitlesEnabled && <div className="preview-caption"><span className="eyebrow">CAPTION PREVIEW</span><span className="small muted">Your words, in sync with the story.</span></div>}<div className="workflow-guide"><h3>One idea. Five simple steps.</h3><p>A complete video, without the timeline.</p><ol>{STEPS.map((step, index) => <li key={step}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{stepLabels[step]}</strong><small>{["An original story, written for your topic", "Footage that brings the story to life", "Your chosen voice sets the tone", "Easy to follow, word by word", "Everything comes together"][index]}</small></div></li>)}</ol></div></aside></div>
   </>;
 }
 
@@ -149,7 +218,7 @@ function audioMode(options: Job["options"]) {
   return hasMusic ? "Voiceover + music" : "Voiceover only";
 }
 
-export function JobView({ job, sources, onAction }: { job: Job; sources: Source[]; onAction: (action: "cancel" | "resume") => Promise<void> }) {
+export function JobView({ job, sources, onAction, qa }: { job: Job; sources: Source[]; onAction: (action: "cancel" | "resume") => Promise<void>; qa?: QaReport | null }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const active = job.status === "queued" || job.status === "running";
   const stopped = ["failed", "cancelled", "interrupted"].includes(job.status);
@@ -160,14 +229,15 @@ export function JobView({ job, sources, onAction }: { job: Job; sources: Source[
     setError(""); setBusy(true);
     try { await onAction(name); } catch (error) { setError(error instanceof Error ? error.message : "Action failed. Please try again."); } finally { setBusy(false); }
   }
-  return <><Link className="back-link" href="/jobs">← Back to projects</Link><Intro eyebrow="YOUR VIDEO PROJECT" title={job.title || job.topic} description={`${job.options.duration} second target · ${canvasRatio(job.options.format)} · ${job.options.resolution || "1080p"} · ${job.options.frame_rate ?? 30} fps · ${job.options.effects_mode === "subtle" ? "Subtle effects" : "Effects off"}${providerLabel} · ${audioMode(job.options)}${job.options.stock_search_mode === "intelligent" ? " · Intelligent stock search" : " · Standard stock search"}`}><div className="actions"><Badge status={job.status} />{active ? <button className="danger" disabled={busy} onClick={() => action("cancel")}>Cancel</button> : job.status !== "succeeded" && <button className="primary" disabled={busy || !job.resumable} onClick={() => action("resume")}>Resume<Icon name="arrow" size={15} /></button>}</div></Intro>
+  return <><Link className="back-link" href="/jobs">← Back to projects</Link><Intro eyebrow="YOUR VIDEO PROJECT" title={job.title || job.topic} description={`${job.options.duration} second target · ${canvasRatio(job.options.format)} · ${job.options.resolution || "1080p"} · ${job.options.frame_rate ?? 30} fps · ${job.options.effects_mode === "subtle" ? "Subtle effects" : "Effects off"}${providerLabel} · ${audioMode(job.options)}${job.options.stock_search_mode === "intelligent" ? " · Intelligent stock search" : " · Standard stock search"} · ${captionSummary(job.options)}`}><div className="actions"><Badge status={job.status} />{active ? <button className="danger" disabled={busy} onClick={() => action("cancel")}>Cancel</button> : job.status !== "succeeded" && <button className="primary" disabled={busy || !job.resumable} onClick={() => action("resume")}>Resume<Icon name="arrow" size={15} /></button>}</div></Intro>
     {error && <p className="warning" role="alert">{error}</p>}
     {!job.resumable && job.status !== "succeeded" && <p className="warning">This CLI run has no saved script to resume. Start a new video with the same topic.</p>}
     <section className="panel progress-panel"><div className="panel-heading"><div><h2>{job.status === "succeeded" ? "Your story is ready" : "Bringing your story to life"}</h2><p>{audioMode(job.options)} · {job.status === "queued" ? `In the queue${job.queue_position ? ` · Position ${job.queue_position}` : ""}. Your studio makes one video at a time.` : `${completed} of 5 steps complete`}</p></div><span className="progress-number">{Math.round(completed / 5 * 100)}<small>%</small></span></div><div className="progress-track"><span style={{ width: `${completed / 5 * 100}%` }} /></div><ol className="step-list">{STEPS.map((step, index) => <li key={step} className={`step ${job.steps[step]}`}><span className="step-number">{["done", "skipped"].includes(job.steps[step]) ? <Icon name="check" size={16} /> : index + 1}</span><strong>{stepLabels[step]}</strong><small>{job.steps[step]}</small></li>)}</ol></section>
     {stopped && <div className="warning section-spacer" role="alert"><strong>{job.failed_step ? `Stopped at ${stepLabels[job.failed_step] || job.failed_step}` : job.status === "cancelled" ? "This attempt was cancelled" : "This attempt was interrupted"}</strong><p>{job.error || "Resume to reuse completed steps. The project log below shows where this attempt stopped."}</p></div>}
-    {job.status === "succeeded" && <section className="panel section-spacer"><div className="panel-heading"><div><h2>The finished frame</h2><p>Take a moment to watch, then make it yours.</p></div><a className="secondary" href={videoUrl(job.id, true)} download><Icon name="download" size={15} />Download MP4</a></div><div className="player-surround"><video aria-label="Finished video" className={`video-player ${job.options.format}`} controls playsInline preload="metadata" src={videoUrl(job.id)} /></div></section>}
+    {job.status === "succeeded" && <section className="panel section-spacer"><div className="panel-heading"><div><h2>The finished frame</h2><p>Take a moment to watch, then make it yours.</p></div><div className="actions"><a className="secondary" href={videoUrl(job.id, true)} download><Icon name="download" size={15} />Download MP4</a>{job.options.subtitles_enabled && <a className="secondary" href={subtitleUrl(job.id)} download><Icon name="download" size={15} />Download SRT</a>}</div></div><div className="player-surround"><video aria-label="Finished video" className={`video-player ${job.options.format}`} controls playsInline preload="metadata" src={videoUrl(job.id)} /></div></section>}
+    {job.status === "succeeded" && qa !== undefined && <QualityChecks report={qa} />}
     {job.options.bgm_attribution && <section className="panel section-spacer" style={{ padding: 24 }}><h2>Music attribution</h2><p className="field-hint">Copy these credits into your video description when publishing.</p><textarea aria-label="Music attribution" readOnly value={job.options.bgm_attribution} style={{ width: "100%", marginTop: 12 }} rows={4} /></section>}
-    <section className="panel section-spacer"><div className="panel-heading"><div><h2>Behind the footage</h2><p>Sources and licences for every scene.</p></div><span className="count-label">{sources.length} {sources.length === 1 ? "clip" : "clips"}</span></div>{sources.length ? <div className="table-wrap"><table className="sources-table"><thead><tr><th>SCENE</th><th>PROVIDER</th><th>CREATOR</th><th>VISUAL KEYWORD</th><th>SOURCE</th></tr></thead><tbody>{sources.map((source, index) => <tr key={index}><td>{String(source.scene_index).padStart(2, "0")}</td><td className="capitalize">{source.provider}</td><td>{source.author || "—"}</td><td>{source.keyword}{source.ranking && <SourceRanking ranking={source.ranking}/>}{source.cutaway && <CutawayCredit source={source.cutaway}/>}</td><td>{/^https?:\/\//.test(source.page_url) && <a className="text-link" href={source.page_url} target="_blank" rel="noopener">View clip ↗</a>}{source.license_url && /^https?:\/\//.test(source.license_url) && <a className="licence-link" href={source.license_url} target="_blank" rel="noopener">Licence</a>}</td></tr>)}</tbody></table></div> : <p className="empty">Source records appear after the footage step.</p>}</section>
+    <section className="panel section-spacer"><div className="panel-heading"><div><h2>Behind the footage</h2><p>Sources and licences for every scene.</p></div><span className="count-label">{sources.length} {sources.length === 1 ? "clip" : "clips"}</span></div>{sources.length ? <div className="table-wrap"><table className="sources-table"><thead><tr><th>SCENE</th><th>PROVIDER</th><th>CREATOR</th><th>VISUAL KEYWORD</th><th>SOURCE</th></tr></thead><tbody>{sources.map((source, index) => <tr key={index}><td>{String(source.scene_index).padStart(2, "0")}</td><td className="capitalize">{source.kind === "card" ? "Text card · no footage found" : source.kind === "photo" ? `${source.provider} · Photo` : source.provider}</td><td>{source.author || "—"}</td><td>{source.keyword}{source.ranking && <SourceRanking ranking={source.ranking}/>}{source.cutaway && <CutawayCredit source={source.cutaway}/>}{source.fill && <CutawayCredit source={source.fill} label="Fill clip"/>}</td><td>{source.kind !== "card" && /^https?:\/\//.test(source.page_url) && <a className="text-link" href={source.page_url} target="_blank" rel="noopener">View clip ↗</a>}{source.kind !== "card" && source.license_url && /^https?:\/\//.test(source.license_url) && <a className="licence-link" href={source.license_url} target="_blank" rel="noopener">Licence</a>}</td></tr>)}</tbody></table></div> : <p className="empty">Source records appear after the footage step.</p>}</section>
     <details className="panel section-spacer log-panel" open={stopped}><summary>Project log <span className="muted small">Recent activity · last 200 lines</span></summary><pre>{job.log?.length ? job.log.join("\n") : "Waiting for the first step…"}</pre></details>
   </>;
 }

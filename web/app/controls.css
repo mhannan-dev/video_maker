@@ -125,3 +125,9 @@
 .source-ranking dl { margin: .5rem 0; font-size: .8rem; }
 .source-ranking dl > div { display: flex; justify-content: space-between; gap: 1rem; }
 .source-ranking dd { margin: 0; }
+
+/* Quality checks panel (add-render-quality-checks) */
+.quality-list{list-style:none;margin:0;padding:0}
+.quality-list li{padding:12px 0;border-bottom:1px solid #f0f0f5;font-size:12px}
+.quality-list li:last-child{border-bottom:0}
+.quality-passed{display:flex;gap:8px;align-items:center;font-size:12px;color:#38886d}

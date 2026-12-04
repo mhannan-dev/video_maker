@@ -38,7 +38,8 @@ def test_effects_preflight_requires_libass_without_captions(monkeypatch):
                       voiceover_enabled=False,deepseek_api_key="fake",pexels_api_key="fake")
     with pytest.raises(RuntimeError,match="libass"):
         cli.preflight(settings)
-    cli.preflight(replace(settings,effects_mode="off"))
+    # Text cards also need libass, so turn them off to isolate the effects rule.
+    cli.preflight(replace(settings,effects_mode="off",fallback_cards=False))
 
 
 def test_script_fields_are_optional_and_bounded():
@@ -150,3 +151,17 @@ def test_bangla_key_text_is_literal_and_avoids_top_captions(tmp_path):
     assert "সমুদ্রের" in text and "Noto Sans Bengali" in text
     assert r"\fad(150,200)" in text and r"\move(960,768,960,756,0,250)" in text
     assert r"{\pos(0,0)}" not in text
+
+
+def test_scene_command_never_loops_and_applies_fill_before_effects():
+    from pipeline.scene_fill import scene_fill_plan
+    settings=Settings(effects_mode="subtle",video_format="vertical")
+    plan=scene_fill_plan(8,3,fill_length=2)
+    args=scene_command("main.mp4","cut.mp4","out.mp4",8,settings,1,"render/key_01.ass",
+                       plan=plan,fill="fill.mp4",fits={"main":"blur","fill":"crop"})
+    assert "-stream_loop" not in args
+    assert args[:6]==["-i","main.mp4","-i","fill.mp4","-i","cut.mp4"]
+    graph=args[args.index("-filter_complex")+1]
+    assert graph.index("concat=n=2")<graph.index("tpad=")<graph.index("zoompan=")<graph.index("overlay=eof")
+    assert graph.index("overlay=eof")<graph.index("ass=render/key_01.ass")<graph.index("fade=t=in")
+    assert "[2:v]trim=duration=" in graph and "boxblur" in graph

@@ -4,12 +4,14 @@ from pathlib import Path
 import random
 import re
 import shutil
+import unicodedata
 
 from .config import SUB_HIGHLIGHT_COLORS, SUB_SIZES, SUB_TEXT_COLORS
 from .media import ffmpeg_available, probe_duration, run_ffmpeg
 from .subtitles import chunk_words, write_srt
-from .workspace import atomic_output, atomic_write, read_json
+from .workspace import atomic_output, atomic_write, read_json, write_json
 from .fingerprints import narration_options, caption_options
+from .scene_fill import choose_fit, clip_info, scene_fill_plan, scene_graph
 
 logger = logging.getLogger(__name__)
 # Starting values; task 7.5 requires a listening/viewing review before these are tuned.
@@ -24,12 +26,106 @@ DEFAULT_SUB_FONT_SIZE = 24
 DEFAULT_SUB_COLOR = "&H00FFFFFF"
 
 
-def normalise_command(source, destination, duration, resolution, frame_rate=30):
-    width, height = resolution
+def normalise_command(source, destination, duration, resolution, frame_rate=30,
+                      plan=None, fill=None, fits=None):
+    """Fit one scene's footage to its duration: slow, then fill clip, then hold; never loop."""
+    plan = plan or scene_fill_plan(duration)
+    inputs = ["-i", str(source)]
+    fill_input = None
+    if fill is not None and plan["fill_seconds"] > 0:
+        inputs += ["-i", str(fill)]
+        fill_input = 1
     # Conform every scene to one rate here so the concat pass can copy streams.
-    return ["-stream_loop", "-1", "-i", str(source), "-t", str(duration), "-vf",
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={frame_rate},setsar=1",
+    graph = scene_graph(plan, fits or {}, resolution, frame_rate, fill_input, target="video")
+    return inputs + ["-filter_complex", graph, "-map", "[video]", "-t", str(duration),
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(destination)]
+
+
+def photo_command(source, destination, duration, resolution, frame_rate, index):
+    width, height = resolution
+    wide, tall = width * 3 // 2, height * 3 // 2
+    motion = index % 4
+    if motion == 1:
+        zoom = "if(eq(on,1),1.0,min(zoom+0.001,1.12))"
+        x = "iw/2-(iw/zoom/2)"
+    elif motion == 2:
+        zoom = "if(eq(on,1),1.12,max(zoom-0.001,1.0))"
+        x = "iw/2-(iw/zoom/2)"
+    elif motion == 3:
+        zoom, x = "1.12", f"(iw-iw/zoom)*on/({frame_rate}*{duration})"
+    else:
+        zoom, x = "1.12", f"(iw-iw/zoom)*(1-on/({frame_rate}*{duration}))"
+    y = "ih/2-(ih/zoom/2)"
+    filters = (f"scale={wide}:{tall}:force_original_aspect_ratio=increase,crop={wide}:{tall},"
+               f"zoompan=z='{zoom}':x='{x}':y='{y}':d=1:s={width}x{height}:fps={frame_rate},setsar=1")
+    return ["-loop", "1", "-framerate", str(frame_rate), "-i", str(source), "-t", str(duration),
+        "-vf", filters, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", str(destination)]
+
+
+def card_text(narration):
+    text = unicodedata.normalize("NFC", str(narration))
+    text = re.sub(r"[{}\\]", "", text).replace("\n", " ")
+    text = re.split(r"(?<=[.!?।])\s*", text.strip(), maxsplit=1)[0]
+    if len(text) <= 60:
+        return text
+    prefix = text[:57]
+    if " " in prefix:
+        prefix = prefix.rsplit(" ", 1)[0]
+    return prefix.rstrip() + "…"
+
+
+def _ass_colour(hex_colour):
+    value = hex_colour.lstrip("#")
+    return f"&H00{value[4:6]}{value[2:4]}{value[0:2]}"
+
+
+def write_card_ass(path, narration, settings):
+    width, height = settings.resolution
+    text = _ass_escape(card_text(narration))
+    font_size = max(1, round(height * 0.055))
+    alignment, margin_v = ((8, round(height * 0.2)) if
+        settings.subtitles_enabled and settings.sub_position == "middle" else (5, 0))
+    header = (
+        "[Script Info]\nScriptType: v4.00+\n"
+        f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: Default,{caption_font(settings)},{font_size},{_ass_colour(settings.card_text_color)},"
+        "&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,"
+        f"{alignment},{round(width * 0.1)},{round(width * 0.1)},{margin_v},1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        f"Dialogue: 0,0:00:00.00,99:59:59.00,Default,,0,0,0,,{{\\fad(400,0)}}{text}\n"
+    )
+    atomic_write(path, header)
+
+
+def card_command(destination, duration, settings, index):
+    width, height = settings.resolution
+    colour = "0x" + settings.card_background[1:]
+    return ["-f", "lavfi", "-i", f"color=c={colour}:s={width}x{height}:r={settings.frame_rate}:d={duration}",
+        "-vf", f"subtitles=render/card_{index:02d}.ass:fontsdir=render/fonts", "-an", "-c:v", "libx264",
+        "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(destination)]
+
+
+def plan_scene(workspace, index, duration, record, settings):
+    """Decide fill and framing for one scene from the measured footage."""
+    main = workspace.clip(index)
+    length, width, height = clip_info(main)
+    fill_path = workspace.path(f"clips/fill_{index:02d}.mp4")
+    fill = fill_path if isinstance(record, dict) and record.get("fill") and fill_path.is_file() else None
+    fill_length, fill_width, fill_height = clip_info(fill) if fill is not None else (None, None, None)
+    still = isinstance(record, dict) and record.get("provider") == "unsplash"
+    plan = scene_fill_plan(duration, length, fill_length, still=still)
+    canvas = settings.resolution
+    fits = {"main": choose_fit(settings.frame_fit, width, height, *canvas)}
+    if fill is not None and plan["fill_seconds"] > 0:
+        fits["fill"] = choose_fit(settings.frame_fit, fill_width, fill_height, *canvas)
+    else:
+        fill = None
+    return {**plan, "scene": index, "fits": fits}, fill
 
 
 def concat_command(list_path, destination):
@@ -223,7 +319,19 @@ def render_fingerprint(settings):
     return {
         **({"effects_mode": "subtle", "effects_version": 1, "effects_font": settings.subtitle_font}
            if settings.effects_mode == "subtle" else {}),
+        # Omitted for crop so renders made before framing options still match.
+        **({"frame_fit": settings.frame_fit, "fill_version": 1} if settings.frame_fit != "crop" else {}),
         "stock_search":search_options(settings),
+        "visual_fallbacks":{
+            "photos":settings.fallback_photos,
+            "cards":settings.fallback_cards,
+            "keyword":settings.fallback_keyword if not settings.fallback_cards else None,
+            "card_background":settings.card_background,
+            "card_text_color":settings.card_text_color,
+            "providers":{"pexels":bool(settings.pexels_api_key),
+                         "pixabay":bool(settings.pixabay_api_key),
+                         "unsplash":bool(settings.unsplash_access_key)},
+        },
         "voiceover_enabled": settings.voiceover_enabled,
         "narration": narration_options(settings) if settings.voiceover_enabled else None,
         "captions": caption_options(settings) if settings.subtitles_enabled else None,
@@ -304,28 +412,63 @@ def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
     if len(durations) != len(script["scenes"]):
         raise ValueError("Scene durations do not match script scene count")
     workspace.path("render").mkdir(exist_ok=True)
-    if settings.effects_mode == "subtle":
+    # A report always describes the current video; a failed re-render leaves none.
+    workspace.path("qa.json").unlink(missing_ok=True)
+    try:
+        records = read_json(workspace.sources)
+    except (OSError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    needs_card_font = any(isinstance(record, dict) and record.get("kind") == "card" for record in records)
+    if settings.effects_mode == "subtle" or needs_card_font:
         font_copy = workspace.path("render/fonts")
         font_copy.mkdir(exist_ok=True)
         for font in Path(fonts_dir).glob("*"):
             if font.is_file() and font.suffix.lower() in (".ttf", ".otf", ".ttc"):
                 shutil.copy2(font, font_copy / font.name)
-    fitted = []
+    fitted, plans = [], []
     for index, duration in enumerate(durations, 1):
         if not isinstance(duration, (float, int)) or duration <= 0:
             raise ValueError(f"Invalid duration for scene {index}")
+        record = next((item for item in records
+                       if isinstance(item, dict) and item.get("scene_index") == index), {})
+        kind, source = workspace.visual(index)
+        if kind == "video":
+            plan, fill = plan_scene(workspace, index, duration, record, settings)
+        else:
+            plan = {"scene":index, "duration":round(float(duration),6), "speed":1.0,
+                    "main_seconds":round(float(duration),6), "fill_seconds":0.0,
+                    "hold_seconds":0.0, "still":True, "fits":{}}
+            fill = None
+        plans.append(plan)
+        if plan["hold_seconds"] > 0 and not plan["still"]:
+            logger.info("Scene %s footage is %.2fs short; holding its last frame", index, plan["hold_seconds"])
         path = workspace.path(f"render/scene_{index:02d}.mp4")
         with atomic_output(path) as temporary:
-            if settings.effects_mode == "subtle":
+            if kind == "card":
+                if settings.effects_mode == "subtle":
+                    logger.info("Scene %s text card uses its built-in fade and is not given a cutaway", index)
+                write_card_ass(workspace.path(f"render/card_{index:02d}.ass"),
+                               script["scenes"][index-1].get("narration", ""), settings)
+                command = card_command(temporary, duration, settings, index)
+            elif kind == "photo":
+                if settings.effects_mode == "subtle":
+                    logger.info("Scene %s photo uses its Ken Burns motion; key text/cutaways are skipped", index)
+                command = photo_command(source, temporary, duration, settings.resolution,
+                                        settings.frame_rate, index)
+            elif settings.effects_mode == "subtle":
                 from .effects import scene_command, selected_cutaway, write_key_text
                 text_file = write_key_text(script["scenes"][index-1], index, duration, settings, workspace)
-                command = scene_command(workspace.clip(index), selected_cutaway(workspace, index),
-                                        temporary, duration, settings, index, text_file)
+                command = scene_command(source, selected_cutaway(workspace, index),
+                                        temporary, duration, settings, index, text_file,
+                                        plan=plan, fill=fill, fits=plan["fits"])
             else:
-                command = normalise_command(workspace.clip(index), temporary, duration,
-                                            settings.resolution, settings.frame_rate)
+                command = normalise_command(source, temporary, duration,
+                                            settings.resolution, settings.frame_rate,
+                                            plan=plan, fill=fill, fits=plan["fits"])
             run_ffmpeg(command, cwd=workspace.root)
         fitted.append(path)
+    write_json(workspace.path("render/fill_plan.json"), plans)
     video = workspace.path("render/video_noaudio.mp4")
     concat_scenes(workspace, fitted, video)
     if settings.voiceover_enabled:
@@ -353,5 +496,10 @@ def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
             workspace.output_srt(output_dir),
             workspace.path("render/subs.srt").read_text(encoding="utf-8"),
         )
+    from .qa import run_quality_checks
+    # Measurements only: run_quality_checks never raises, so QA cannot fail the render.
+    run_quality_checks(workspace, output, duration, has_audio=bool(settings.voiceover_enabled or bgm),
+                       narration=settings.voiceover_enabled,
+                       captions_path=workspace.path("render/subs.srt") if settings.subtitles_enabled else None)
     workspace.set_render_fingerprint(render_fingerprint(settings))
     return output

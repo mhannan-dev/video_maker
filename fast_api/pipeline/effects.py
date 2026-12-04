@@ -49,6 +49,8 @@ def source_cutaways(script, settings, workspace, records, used):
     if settings.target_duration / len(script["scenes"]) < 4:
         return
     for index in range(1, min(len(records), 7) + 1, 2):
+        if records[index - 1].get("kind", "video") != "video":
+            continue
         scene = script["scenes"][index - 1]
         query = (scene.get("cutaway_keyword") or scene["visual_keyword"])[:60]
         target = cutaway_path(workspace, index)
@@ -100,7 +102,8 @@ def selected_cutaway(workspace, index):
     return None
 
 
-def motion_filter(resolution, rate, duration, index):
+def motion_zoom(resolution, rate, duration, index):
+    """Slow zoom or pan on an already framed canvas-sized stream."""
     width, height = resolution
     frames = max(1, math.ceil(duration * rate) - 1)
     progress = f"min(on/{frames},1)"
@@ -109,9 +112,14 @@ def motion_filter(resolution, rate, duration, index):
     x = "(iw-iw/zoom)/2"
     if mode >= 2:
         x = f"(iw-iw/zoom)*{'('+progress+')' if mode == 2 else '(1-'+progress+')'}"
-    return (f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-            f"fps={rate},setsar=1,zoompan=z='{zoom}':x='{x}':y='(ih-ih/zoom)/2':"
+    return (f"zoompan=z='{zoom}':x='{x}':y='(ih-ih/zoom)/2':"
             f"d=1:s={width}x{height}:fps={rate},setpts=PTS-STARTPTS")
+
+
+def motion_filter(resolution, rate, duration, index):
+    width, height = resolution
+    return (f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+            f"fps={rate},setsar=1," + motion_zoom(resolution, rate, duration, index))
 
 
 def key_phrase(scene):
@@ -152,18 +160,30 @@ def write_key_text(scene, index, duration, settings, workspace):
     return name
 
 
-def scene_command(source, cutaway, destination, duration, settings, index, text_file=None):
-    width, height = settings.resolution
-    args = ["-stream_loop", "-1", "-i", str(source)]
-    graph = f"[0:v]{motion_filter(settings.resolution,settings.frame_rate,duration,index)}[main];"
+def scene_command(source, cutaway, destination, duration, settings, index, text_file=None,
+                  plan=None, fill=None, fits=None):
+    """Effects render of one scene; footage is filled (slow, fill clip, hold), never looped."""
+    from .scene_fill import fit_graph, scene_fill_plan, scene_graph
+    rate = settings.frame_rate
+    plan = plan or scene_fill_plan(duration)
+    fits = fits or {}
+    args = ["-i", str(source)]
+    fill_input = None
+    if fill is not None and plan["fill_seconds"] > 0:
+        args += ["-i", str(fill)]
+        fill_input = 1
+    graph = scene_graph(plan, fits, settings.resolution, rate, fill_input, target="filled") + ";"
+    graph += f"[filled]{motion_zoom(settings.resolution, rate, duration, index)}[main];"
     base = "main"
     if cutaway is not None and duration >= 4:
         start = duration * 0.5
         span = min(1.6, duration * 0.3)
-        args += ["-stream_loop", "-1", "-i", str(cutaway)]
-        graph += (f"[1:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-                  f"fps={settings.frame_rate},setsar=1,trim=duration={span:.6f},"
-                  f"setpts=PTS-STARTPTS+{start:.6f}/TB[cut];"
+        cut_input = len(args) // 2
+        args += ["-i", str(cutaway)]
+        # A short cutaway simply ends early (eof_action=pass); it is never restarted.
+        graph += (f"[{cut_input}:v]trim=duration={span:.6f},setpts=PTS-STARTPTS[cut_raw];"
+                  + fit_graph("cut_raw", "cut_fit", fits.get("cutaway", "crop"), settings.resolution, rate)
+                  + f";[cut_fit]setpts=PTS-STARTPTS+{start:.6f}/TB[cut];"
                   f"[main][cut]overlay=eof_action=pass:repeatlast=0:"
                   f"enable='gte(t,{start:.6f})*lt(t,{start+span:.6f})'[combined];")
         base = "combined"
@@ -174,4 +194,4 @@ def scene_command(source, cutaway, destination, duration, settings, index, text_
     graph += f"[{base}]{','.join(filters)}[video]"
     return args + ["-filter_complex", graph, "-map", "[video]", "-t", str(duration), "-an",
                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                   "-r", str(settings.frame_rate), str(destination)]
+                   "-r", str(rate), str(destination)]
