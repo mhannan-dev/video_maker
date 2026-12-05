@@ -135,3 +135,118 @@ def test_jobs_without_a_manifest_are_unchanged(tmp_path):
     assert custom_media.load_manifest(workspace) is None
     assert custom_media.broll_record(None) == []
     assert custom_media.narration_fingerprint(None, Settings()) is None
+
+
+@pytest.fixture
+def tools(monkeypatch):
+    from pipeline import cli
+    for name in ("ffmpeg_available", "ffprobe_available", "has_subtitles_filter"):
+        monkeypatch.setattr(cli, name, lambda: True)
+    monkeypatch.setattr(cli, "has_bengali_glyph", lambda *_: True)
+    return cli
+
+
+def test_preflight_needs_no_stock_key_when_every_scene_has_a_clip(tmp_path, tools):
+    covered = creator_workspace(tmp_path / "a", [(1, False), (2, False), (3, False), (4, False)])
+    tools.preflight(Settings(fallback_cards=False), covered, resume=True)
+    partial = creator_workspace(tmp_path / "b", [(1, False)])
+    with pytest.raises(RuntimeError, match="PEXELS_API_KEY"):
+        tools.preflight(Settings(fallback_cards=False), partial, resume=True)
+
+
+def test_preflight_needs_no_tts_key_for_a_recording(tmp_path, tools):
+    recorded = creator_workspace(tmp_path / "a", [], voice=True)
+    tools.preflight(Settings(pexels_api_key="p", tts_provider="elevenlabs"), recorded, resume=True)
+    spoken = creator_workspace(tmp_path / "b", [])
+    with pytest.raises(RuntimeError, match="ELEVENLABS_API_KEY"):
+        tools.preflight(Settings(pexels_api_key="p", tts_provider="elevenlabs"), spoken, resume=True)
+
+
+# --- Render: hold plan, clip-sound bed, fingerprint (task 4.3) ---
+
+def test_creator_clips_are_held_not_slowed():
+    from pipeline.scene_fill import hold_plan
+    short = hold_plan(5.0, 3.0)
+    assert (short["speed"], short["main_seconds"], short["fill_seconds"], short["hold_seconds"]) == (1.0, 3.0, 0.0, 2.0)
+    long = hold_plan(5.0, 9.0)
+    assert (long["speed"], long["main_seconds"], long["hold_seconds"]) == (1.0, 5.0, 0.0)
+
+
+def test_mix_without_bed_is_unchanged_and_with_bed_ducks_it_under_the_voice():
+    from pipeline import render
+    settings = Settings(language="en", subtitles_enabled=False)
+    plain = render.mix_command("v.mp4", "voice.wav", "music.mp3", "out.mp4", 10, settings)
+    assert plain == render.mix_command("v.mp4", "voice.wav", "music.mp3", "out.mp4", 10, settings, None, None)
+    graph = plain[plain.index("-filter_complex") + 1]
+    assert graph.startswith("[1:a]asplit=2[voice][side];[2:a]volume=0.15[music];")
+    bedded = render.mix_command("v.mp4", "voice.wav", "music.mp3", "out.mp4", 10, settings, None, "audio/clip_bed.wav")
+    inputs = [bedded[index + 1] for index, value in enumerate(bedded) if value == "-i"]
+    assert inputs == ["v.mp4", "voice.wav", "music.mp3", "audio/clip_bed.wav"]
+    graph = bedded[bedded.index("-filter_complex") + 1]
+    assert "[3:a]volume=0.35[bedraw]" in graph and "[bedraw][bedside]sidechaincompress" in graph
+    assert "[voicebed]asplit=2[voice][side];[2:a]volume=0.15[music]" in graph
+    silent_voice = render.mix_command("v.mp4", None, None, "out.mp4", 10,
+                                      Settings(voiceover_enabled=False, subtitles_enabled=False, bgm_disabled=True),
+                                      None, "bed.wav")
+    graph = silent_voice[silent_voice.index("-filter_complex") + 1]
+    assert "[1:a]volume=0.35[bedonly];[bedonly]anull[audio];" in graph and "aac" in silent_voice
+
+
+def test_fingerprint_is_unchanged_without_creator_media(tmp_path):
+    from pipeline.render import render_fingerprint, workspace_fingerprint
+    settings = Settings()
+    plain = Workspace.create(tmp_path, "plain")
+    assert workspace_fingerprint(settings, plain) == render_fingerprint(settings)
+    assert workspace_fingerprint(settings, None) == render_fingerprint(settings)
+    kept = creator_workspace(tmp_path / "kept", [(1, True)], voice=True)
+    fingerprint = workspace_fingerprint(settings, kept)
+    assert fingerprint["clip_audio_volume"] == 0.35
+    assert fingerprint["narration"] == {"source": "recording", "upload_id": "f" * 32, "language": settings.language}
+    assert fingerprint["creator_clips"] == [{"scene": 1, "upload_id": f"{1:032x}", "keep_audio": True}]
+    muted = creator_workspace(tmp_path / "muted", [(1, False)])
+    assert "clip_audio_volume" not in workspace_fingerprint(settings, muted)
+
+
+def test_clip_audio_volume_setting_is_bounded():
+    assert Settings(clip_audio_volume=0.5).clip_audio_volume == 0.5
+    with pytest.raises(ValueError, match="CLIP_AUDIO_VOLUME"):
+        Settings(clip_audio_volume=1.5)
+
+
+@pytest.mark.integration
+def test_real_render_keeps_only_the_chosen_clip_sound(tmp_path):
+    import re
+    from pipeline.media import ffmpeg_available, ffprobe_available, probe_duration, run_ffmpeg
+    from pipeline.render import render_video
+    if not (ffmpeg_available() and ffprobe_available()):
+        pytest.skip("FFmpeg + ffprobe required")
+    script = {"title": "Two clips", "scenes": [{"narration": "One.", "visual_keyword": "a"},
+                                               {"narration": "Two.", "visual_keyword": "b"}]}
+    workspace = Workspace.create(tmp_path / "temp", "two-clips")
+    write_json(workspace.script, script)
+    uploads = workspace.path("uploads")
+    uploads.mkdir()
+    for index, tone in ((1, 300), (2, 900)):
+        run_ffmpeg(["-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-f", "lavfi",
+                    "-i", f"sine=frequency={tone}:sample_rate=48000", "-t", "1.2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(uploads / f"{index:032x}.mp4")])
+    write_json(workspace.path("custom_media.json"), {"version": 1, "voice": None, "clips": [
+        {"scene": 1, "file": f"uploads/{1:032x}.mp4", "keep_audio": False, "upload_id": f"{1:032x}"},
+        {"scene": 2, "file": f"uploads/{2:032x}.mp4", "keep_audio": True, "upload_id": f"{2:032x}"}]})
+    settings = Settings(output_resolution="720p", frame_rate=25, subtitles_enabled=False, bgm_disabled=True,
+                        voiceover_enabled=True, clip_audio_volume=0.5)
+    broll.source_broll(script, settings, workspace)
+    run_ffmpeg(["-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "4", "-c:a", "pcm_s16le",
+                str(workspace.voiceover)])
+    write_json(workspace.durations, [2.0, 2.0])
+    output = render_video(script, settings, workspace, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+    assert abs(probe_duration(output) - 4.0) < 0.2
+
+    def loudness(start):
+        import subprocess
+        result = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(start), "-t", "0.8", "-i", str(output),
+                                 "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+        return float(re.search(r"mean_volume: (-?[\d.]+|-inf) dB", result.stderr).group(1).replace("-inf", "-200"))
+
+    assert loudness(0.2) < -60      # scene 1: clip sound muted
+    assert loudness(2.2) > -40      # scene 2: kept clip sound audible under the (silent) narration

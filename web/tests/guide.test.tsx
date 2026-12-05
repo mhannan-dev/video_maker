@@ -41,13 +41,14 @@ test("the guide explains topic-driven generation with exact control labels and B
   for(const label of ["New video","What's your video about?","Choose your canvas","Video resolution","Frame rate",
     "Stock video search","Unmatched scene visuals","Video effects","Voiceover","Narration voice","Subtitles",
     "Background music","Use YouTube Audio Library music","Track title","Artist","This track requires attribution",
-    "Attribution text from YouTube","Import and select track","Create video","Download MP4","Download SRT","History"]){
+    "Attribution text from YouTube","Import and select track","Create video","Download MP4","Download SRT","History",
+    "Your own media","Write your own script","Split into scenes","Use my voice recording","Add your clip","Keep clip sound"]){
     expect(text,label).toContain(label);
   }
   expect(screen.getAllByRole("listitem").length).toBeGreaterThanOrEqual(10);
   expect(text).toContain("Topic থেকেই studio নিজে story / voiceover script, narration আর stock B-roll footage বানায়");
-  expect(screen.getByRole("heading",{name:"কী upload করা যায় না"})).toBeInTheDocument();
-  expect(text).toContain("নিজের লেখা script বা নিজের video clip upload করার কোনো option নেই");
+  expect(screen.getByRole("heading",{name:"নিজের media"})).toBeInTheDocument();
+  expect(text).toContain("নিজের script, এক voice recording আর প্রতি scene-এর নিজের clip");
   expect(container.querySelector("[lang='bn']")).not.toBeNull();
   expect(container.querySelector(".ui-label[lang='en']")).not.toBeNull();
 });

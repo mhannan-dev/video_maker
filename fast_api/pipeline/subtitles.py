@@ -5,7 +5,7 @@ import re
 
 from .media import probe_duration
 from .languages import resolve
-from .workspace import atomic_write, write_json
+from .workspace import atomic_write, read_json, write_json
 
 
 @dataclass
@@ -88,21 +88,40 @@ def write_srt(path, cues):
     atomic_write(path, "\n".join(blocks))
 
 
-def transcribe(settings, workspace):
-    import whisper  # Large dependency; loaded only when this stage runs.
+def _recording_words(workspace):
+    """Words the recorded-voiceover stage already transcribed from this voiceover, or None."""
+    try:
+        saved = read_json(workspace.words)
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(saved, dict) or saved.get("source") != "recording"
+            or not isinstance(saved.get("words"), list)
+            or workspace.words.stat().st_mtime < workspace.voiceover.stat().st_mtime):
+        return None
+    return saved["words"]
 
-    model = whisper.load_model(settings.whisper_model)
-    language = resolve(settings.language)
-    result = model.transcribe(
-        str(workspace.voiceover), language=language.whisper, word_timestamps=True
-    )
-    words = filtered_words(
-        word for segment in result["segments"] for word in segment.get("words", [])
-    )
+
+def transcribe(settings, workspace):
+    words = _recording_words(workspace)
+    reused = words is not None
+    if not reused:
+        import whisper  # Large dependency; loaded only when this stage runs.
+
+        model = whisper.load_model(settings.whisper_model)
+        language = resolve(settings.language)
+        result = model.transcribe(
+            str(workspace.voiceover), language=language.whisper, word_timestamps=True
+        )
+        words = filtered_words(
+            word for segment in result["segments"] for word in segment.get("words", [])
+        )
     cues = chunk_words(words, max_words=settings.sub_max_words,
                        audio_duration=probe_duration(workspace.voiceover))
     if not cues:
         raise ValueError("Whisper returned no usable word timestamps")
     write_srt(workspace.subtitles, cues)
-    write_json(workspace.words, {"max_words": settings.sub_max_words, "words": words})
+    saved = {"max_words": settings.sub_max_words, "words": words}
+    if reused:
+        saved["source"] = "recording"  # Keep it reusable if the subtitle step runs again.
+    write_json(workspace.words, saved)
     return cues

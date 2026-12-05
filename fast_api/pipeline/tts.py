@@ -131,6 +131,11 @@ def pad_command(source, destination, gap):
 
 
 def voiceover(script, settings, workspace):
+    from .custom_media import load_manifest, recorded_voiceover
+    manifest = load_manifest(workspace)
+    if manifest is not None and manifest.get("voice"):
+        # The creator's own recording is the narration: no text-to-speech provider is called.
+        return recorded_voiceover(script, settings, workspace, manifest)
     workspace.set_timing_mode("measured")
     model_id = (
         settings.elevenlabs_model_id_bn or settings.elevenlabs_model_id

@@ -36,6 +36,13 @@ def scene_fill_plan(duration, main_length=None, fill_length=None, still=False):
     return _plan(duration, speed, main, fill)
 
 
+def hold_plan(duration, main_length=None):
+    """A creator clip plays at normal speed: trimmed when long, last frame held when short."""
+    duration = float(duration)
+    main = duration if main_length is None else min(max(0.0, float(main_length)), duration)
+    return _plan(duration, 1.0, main, 0.0)
+
+
 def _plan(duration, speed, main, fill, still=False):
     main, fill = round(min(main, duration), 6), round(fill, 6)
     hold = round(max(0.0, duration - main - fill), 6)

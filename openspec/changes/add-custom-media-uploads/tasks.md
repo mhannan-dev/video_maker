@@ -33,7 +33,7 @@
   - skip search, fill and cutaway
 
   Add `custom_clips` to `broll_inputs.json` when clips exist. Verify with `tests/test_custom_media.py`: a mixed job calls stock search only for unassigned scenes, the records are correct, and resume reuses the B-roll.
-- [ ] 4.2 Update `preflight` so it doesn't require a stock provider when every scene has a creator clip. Verify with a CLI test.
+- [x] 4.2 Update `preflight` so it doesn't require a stock provider when every scene has a creator clip. Verify with a CLI test.
 - [ ] 4.3 In `pipeline/render.py`:
   - hold the last frame when a creator clip is shorter than its scene, and trim longer ones
   - build `audio/clip_bed.wav` when any scene keeps its sound, and mix it under the voice, ducked, at `CLIP_AUDIO_VOLUME`

@@ -20,7 +20,7 @@ _INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retent
                "stock_max_queries", "stock_max_candidates", "stock_min_short_side",
                "replicate_timeout_seconds", "ai_max_scenes", "piper_download_timeout_seconds",
                "log_retention_days"}
-_FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
+_FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap", "clip_audio_volume"}
 _SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key",
                   "unsplash_access_key", "unsplash_secret_key", "elevenlabs_api_key",
                   "replicate_api_token")
@@ -229,6 +229,7 @@ class Settings:
     effects_mode: str = "off"
     frame_fit: str = "auto"
     bgm_volume: float = 0.15
+    clip_audio_volume: float = 0.35
     sub_font: str = ""
     sub_font_bn: str = ""
     sub_font_size: int = 24
@@ -372,6 +373,8 @@ class Settings:
             )
         if self.bgm_volume < 0:
             raise ValueError(f"BGM_VOLUME must be >= 0, got {self.bgm_volume}")
+        if not 0 <= self.clip_audio_volume <= 1:
+            raise ValueError(f"CLIP_AUDIO_VOLUME must be between 0 and 1, got {self.clip_audio_volume}")
         if self.scene_gap < 0:
             raise ValueError(f"SCENE_GAP must be >= 0, got {self.scene_gap}")
         register_secrets(getattr(self, name) for name in _SECRET_FIELDS)

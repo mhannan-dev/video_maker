@@ -155,6 +155,10 @@ class Workspace:
         return self.root / "render_fingerprint.json"
 
     @property
+    def timeline(self) -> Path:
+        return self.root / "timeline.json"
+
+    @property
     def voiceover(self) -> Path:
         return self.root / "audio/voiceover.wav"
 

@@ -12,8 +12,10 @@ type Step={title:React.ReactNode;body:React.ReactNode};
 const STEPS:Step[]=[
   {title:<>সাইডবার থেকে <UI>New video</UI> খুলুন</>,
    body:<>বাম দিকের sidebar-এ <UI>New video</UI>-তে click করুন। এখানেই পুরো video-র settings এক form-এ থাকে।</>},
-  {title:<>শুধু একটা topic লিখুন</>,
-   body:<><UI>What&apos;s your video about?</UI> box-এ আপনার topic লিখুন: কী বলবেন, কার জন্য, আর শেষটা কেমন হবে। Idea না এলে <UI>Try an example</UI> থেকে একটা chip বেছে নিন। Topic থেকেই studio নিজে story / voiceover script, narration আর stock B-roll footage বানায়।</>},
+  {title:<>একটা topic লিখুন, বা নিজের script দিন</>,
+   body:<><UI>What&apos;s your video about?</UI> box-এ আপনার topic লিখুন: কী বলবেন, কার জন্য, আর শেষটা কেমন হবে। Idea না এলে <UI>Try an example</UI> থেকে একটা chip বেছে নিন। Topic থেকেই studio নিজে story / voiceover script, narration আর stock B-roll footage বানায়। নিজের লেখা narration থাকলে নিচের <UI>Your own media</UI> খুলে <UI>Write your own script</UI> বেছে নিন; তখন topic box লুকিয়ে যায়।</>},
+  {title:<>নিজের script, voice আর clip</>,
+   body:<><UI>Your own media</UI> খুললে <UI>Write your own script</UI> দিয়ে নিজের narration paste করে <UI>Split into scenes</UI> চাপুন। প্রতিটি scene-এর <UI>Scene 1 visual keyword</UI> এভাবে বদলাতে পারবেন। কোনো scene-এ নিজের video থাকলে <UI>Add your clip</UI> দিয়ে upload করুন, আর তার শব্দ রাখতে চাইলে <UI>Keep clip sound</UI> tick দিন। পুরো script-এর এক recording দিতে <UI>Use my voice recording</UI> ব্যবহার করুন; তখন narration TTS নয়, আপনার recording থেকেই হয় আর video-র দৈর্ঘ্যও ওটাই ঠিক করে।</>},
   {title:<>Video-র দৈর্ঘ্য বাছুন</>,
    body:<><UI>How long should it video length?</UI> থেকে কত second-এর video চান সেটা select করুন। লম্বা video-তে topic-এ বেশি character লেখা যায়।</>},
   {title:<>Canvas, resolution আর frame rate</>,
@@ -47,8 +49,8 @@ export default function VideoGuide(){
       </section>
       <aside className="guide-aside">
         <section className="panel guide-note" aria-labelledby="guide-upload-title">
-          <h2 id="guide-upload-title">কী upload করা যায় না</h2>
-          <p>এখন নিজের লেখা script বা নিজের video clip upload করার কোনো option নেই। Script, narration আর footage সবই topic থেকে automatically তৈরি হয়। নিজের media বলতে শুধু YouTube Audio Library-র MP3 background music import করা যায়।</p>
+          <h2 id="guide-upload-title">নিজের media</h2>
+          <p><UI>Your own media</UI> section-এ নিজের script, এক voice recording আর প্রতি scene-এর নিজের clip দেওয়া যায়। যেসব scene-এ নিজের clip দেবেন না, সেগুলো আগের মতোই stock, photo, text card বা AI visual পাবে। নিজের clip-এর credit job page-এ &quot;Your clip&quot; / &quot;Provided by you&quot; হিসেবে দেখাবে।</p>
         </section>
         <section className="panel guide-note" aria-labelledby="guide-tips-title">
           <h2 id="guide-tips-title">ছোট tips</h2>

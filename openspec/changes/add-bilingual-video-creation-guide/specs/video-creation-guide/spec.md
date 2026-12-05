@@ -29,19 +29,23 @@ The guide SHALL explain the video creation workflow in mixed English and Bangla 
 - **WHEN** the guide refers to a control such as `Voiceover`, `Subtitles`, or `Background music`
 - **THEN** it uses the same English label shown in the studio and explains the action in mixed English-Bangla wording
 
-### Requirement: Explain automatic script and footage generation
-The guide SHALL explain that the topic is used to generate the story/voiceover script, narration, and stock B-roll, and SHALL NOT imply that custom scripts or video clips can be uploaded.
+### Requirement: Explain generated and optional creator media
+The guide SHALL explain that the topic is used to generate the story/voiceover script, narration, and stock B-roll, and that the optional `Your own media` section lets creators write their own script, upload a voice recording, and give any scene its own clip with a keep-sound choice. Scenes without creator media SHALL be described as using generated media.
 
 #### Scenario: Understand generated content
 - **WHEN** a creator reads the guide's script and footage steps
-- **THEN** the guide explains that these are generated from the topic and that no custom script or video-clip upload is available in the current studio
+- **THEN** the guide explains that these are generated from the topic by default and that `Your own media` can replace the script, the narration or a scene's footage
+
+#### Scenario: Choose own media
+- **WHEN** a creator follows the guide to use their own media
+- **THEN** it names `Write your own script`, `Split into scenes`, `Use my voice recording`, `Add your clip` and `Keep clip sound`, and explains that the topic is hidden when a script is supplied
 
 ### Requirement: Explain supported background-music import
 The guide SHALL explain that creators can import an MP3 from YouTube Audio Library as background music and provide attribution details when the track requires them.
 
 #### Scenario: Import a music track
 - **WHEN** a creator follows the guide to add background music
-- **THEN** it names `Use YouTube Audio Library music` and `Import and select track`, and explains the attribution fields without suggesting other media can be uploaded
+- **THEN** it names `Use YouTube Audio Library music` and `Import and select track`, and explains the attribution fields
 
 ### Requirement: Guide remains independent of video generation
 Reading the guide SHALL NOT create or modify a video job, change the selected video language, or alter any creation-form values.

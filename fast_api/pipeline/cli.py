@@ -22,7 +22,7 @@ from .config import (
 from .daily_logging import configure_daily_logging
 from .media import ffmpeg_available, ffprobe_available, has_subtitles_filter
 from .paths import PROJECT_ROOT
-from .render import render_fingerprint, render_video
+from .render import render_fingerprint, render_video, workspace_fingerprint
 from .stock_search import broll_settings
 from .retention import prune_workspaces
 from .script_gen import generate_script
@@ -133,7 +133,7 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         return not (
             resume
             and workspace is not None
-            and workspace.done(step, output_dir, render_options=render_fingerprint(settings),
+            and workspace.done(step, output_dir, render_options=workspace_fingerprint(settings, workspace),
                                 broll_options=broll_settings(settings))
         )
     if needed("script") and not settings.deepseek_api_key:
@@ -203,7 +203,7 @@ def cleanup_workspace(workspace, temp_base):
 def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup=False, stages=None):
     project_root = Path(project_root).resolve()
     output_dir = project_root / "output"
-    render_options = render_fingerprint(settings)
+    render_options = workspace_fingerprint(settings, workspace)
     if stages is None:
         stages = {
             "script": lambda: generate_script(topic, settings, workspace),
@@ -247,7 +247,7 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
                 workspace.path("speech_inputs.json").unlink(missing_ok=True)
             stages[step]()
             if step == "voiceover":
-                write_json(workspace.path("speech_inputs.json"), speech_inputs(workspace, narration_options(settings)))
+                write_json(workspace.path("speech_inputs.json"), speech_inputs(workspace, render_options["narration"]))
             elif step == "subtitles":
                 write_json(workspace.path("caption_inputs.json"), caption_inputs(workspace, caption_options(settings)))
             elif step == "render":

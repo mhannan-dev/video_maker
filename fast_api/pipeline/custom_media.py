@@ -250,3 +250,24 @@ def creator_status(workspace):
     clips = scene_clips(manifest)
     covered = bool(scenes) and all(index in clips for index in range(1, len(scenes) + 1))
     return covered, manifest.get("voice") is not None
+
+
+def creator_fingerprint(workspace, settings):
+    """Render-fingerprint entries for creator media; empty for jobs without it (old fingerprints match)."""
+    if workspace is None:
+        return {}
+    try:
+        manifest = load_manifest(workspace)
+    except (OSError, ValueError):
+        return {"creator_media": "invalid"}
+    if manifest is None:
+        return {}
+    entries = {}
+    narration = narration_fingerprint(manifest, settings)
+    if narration is not None:
+        entries["narration"] = narration
+    if any(clip.get("keep_audio") for clip in manifest.get("clips", [])):
+        entries["clip_audio_volume"] = settings.clip_audio_volume
+    if manifest.get("clips"):
+        entries["creator_clips"] = broll_record(manifest)
+    return entries

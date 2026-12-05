@@ -1,4 +1,4 @@
-import {afterEach,expect,test,vi} from "vitest";
+﻿import {afterEach,expect,test,vi} from "vitest";
 import {api,ApiUnreachable,FieldErrors,ActionError,activeRefresh,uploadFile,deleteUpload} from "@/lib/api";
 import type {Job,UploadRecord} from "@/lib/types";
 afterEach(()=>vi.unstubAllGlobals());
@@ -58,7 +58,7 @@ const uploadRecord:UploadRecord={id:"a".repeat(32),kind:"clip",filename:"clip.mp
 test("uploadFile streams raws bytes with progress and the CSRF header",async()=>{
   document.cookie="vm_csrf=upload-token; path=/";
   const request=fakeXhr();
-  vi.stubGlobal("XMLHttpRequest",vi.fn(()=>request));
+  vi.stubGlobal("XMLHttpRequest",vi.fn(function(){return request;}));
   const file=new File([new Uint8Array([1,2,3])],"my clip.mp4",{type:"video/mp4"});
   const progress:number[]=[];
   const pending=uploadFile("clip",file,value=>progress.push(value));
@@ -75,7 +75,7 @@ test("uploadFile streams raws bytes with progress and the CSRF header",async()=>
 
 test("uploadFile maps 413 to an action error",async()=>{
   const request=fakeXhr();
-  vi.stubGlobal("XMLHttpRequest",vi.fn(()=>request));
+  vi.stubGlobal("XMLHttpRequest",vi.fn(function(){return request;}));
   const pending=uploadFile("voice",new File([new Uint8Array([1])],"voice.mp3"));
   request.status=413;request.responseText=JSON.stringify({detail:"Choose a file smaller than 100 MB"});request.onload?.();
   await expect(pending).rejects.toEqual(new ActionError("Choose a file smaller than 100 MB",413));
@@ -83,7 +83,7 @@ test("uploadFile maps 413 to an action error",async()=>{
 
 test("uploadFile maps 422 details to field errors",async()=>{
   const request=fakeXhr();
-  vi.stubGlobal("XMLHttpRequest",vi.fn(()=>request));
+  vi.stubGlobal("XMLHttpRequest",vi.fn(function(){return request;}));
   const pending=uploadFile("clip",new File([new Uint8Array([1])],"clip.mp4"));
   request.status=422;request.responseText=JSON.stringify({detail:[{loc:["body","file"],msg:"This clip has no video picture"}]});request.onload?.();
   try{await pending;}catch(error){expect(error).toBeInstanceOf(FieldErrors);expect((error as FieldErrors).fields.file).toBe("This clip has no video picture");}
@@ -99,3 +99,4 @@ test("deleteUpload calls the proxy with DELETE and CSRF",async()=>{
   expect(new Headers(fetcher.mock.calls[0][1].headers).get("X-CSRF-Token")).toBe("delete-token");
   document.cookie="vm_csrf=; Max-Age=0; path=/";
 });
+
