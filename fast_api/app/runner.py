@@ -79,7 +79,7 @@ class JobRunner:
         options = job.options
         command = [*self.command, job.topic, "--resume", str(self.store.workspace(job.id).root),
             "--duration", str(options["duration"]), "--format", options["format"], "--voice", options["voice"],
-            "--language", options.get("language", "English"),
+            "--language", options.get("language", Settings.load(self.store.root / ".env").language),
             "--resolution", options.get("resolution", "1080p"),
             # Always explicit: a job keeps its stored rate even if FRAME_RATE changes later.
             "--fps", str(options.get("frame_rate", 30)),
@@ -210,7 +210,7 @@ class JobRunner:
                 group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
                 process = subprocess.Popen(command, cwd=self.store.root, stdout=subprocess.DEVNULL,
                     stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1,
-                    env={**os.environ, "VIDEO_MAKER_ROOT": str(self.store.root),
+            env={**os.environ, "VIDEO_MAKER_ROOT": str(self.store.root),
                          "ELEVENLABS_MODEL_ID":job.options.get("elevenlabs_model_id", "eleven_multilingual_v2")}, **group)
                 self.processes[job_id] = process
             for line in process.stderr:

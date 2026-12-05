@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import shutil
 import threading
 
 from sqlalchemy import delete, select
@@ -128,9 +129,16 @@ class JobStore:
             persist_job_record(self.engine, values)
             return deepcopy(clean)
 
-    def create(self, topic, options, workspace_id=None):
+    def create(self, topic, options, workspace_id=None, prepare=None):
+        """Create a job. `prepare(workspace)` fills the workspace first; if it fails, nothing is kept."""
         with self.lock:
             workspace = Workspace.create(self.base, redact(topic))
+            if prepare is not None:
+                try:
+                    prepare(workspace)
+                except BaseException:
+                    shutil.rmtree(workspace.root, ignore_errors=True)
+                    raise
             job = Job(id=workspace.root.name, topic=redact(topic), options=scrub(options))
             return self.save(job, workspace_id=workspace_id)
 

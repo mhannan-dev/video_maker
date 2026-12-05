@@ -6,6 +6,7 @@ export type VideoFormat = "landscape" | "vertical" | "square" | "portrait" | "ci
 export type VideoResolution = "720p"|"1080p"|"1440p";
 export type FrameRate = 24|25|30|60;
 export type TTSProvider = "edge"|"elevenlabs";
+export type LanguageCode = "bn"|"en";
 export type StockSearchMode = "standard"|"intelligent";
 export type EffectsMode = "off"|"subtle";
 export type VisualGenerationMode = "off"|"image"|"video";
@@ -15,12 +16,19 @@ export type CaptionSize = "small"|"medium"|"large";
 export type CaptionTextColor = "white"|"yellow";
 export type CaptionHighlightColor = "yellow"|"green"|"cyan";
 export interface MediaRanking {total:number; components:Record<"semantic"|"quality"|"keyword"|"aspect"|"continuity",number>; weights:MediaRanking["components"]; reason:string; basis:string}
-export interface Voice {name:string; label?:string; locale:string; gender:string}
+export interface Voice {provider:TTSProvider; voice_id:string; label:string; locale:string; languages:string[]|null; gender:string; models:string[]}
+export interface ElevenLabsModel {model_id:string; can_do_text_to_speech:boolean|null; languages:string[]|null; supports_language_code:boolean}
 export interface CaptionDefaults {style:CaptionStyle; position:CaptionPosition; size:CaptionSize; text_color:CaptionTextColor; highlight_color:CaptionHighlightColor; words:number; burn:boolean}
 export interface CaptionOption<T> {value:T; label:string}
 export interface CaptionOptions {styles:CaptionOption<CaptionStyle>[]; positions:CaptionOption<CaptionPosition>[]; sizes:CaptionOption<CaptionSize>[]; text_colors:CaptionOption<CaptionTextColor>[]; highlight_colors:CaptionOption<CaptionHighlightColor>[]; words_range:{min:number; max:number}; defaults:CaptionDefaults}
-export interface JobOptions {effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; duration:number; format:VideoFormat; resolution?:string; frame_rate?:FrameRate; voice:string; language:string; bgm:string; tts_provider?:TTSProvider; demo_mode?:boolean; bgm_attribution?:string; bgm_title?:string; subtitles_enabled?:boolean; subtitle_style?:CaptionStyle; subtitle_position?:CaptionPosition; subtitle_size?:CaptionSize; subtitle_color?:CaptionTextColor; subtitle_highlight_color?:CaptionHighlightColor; subtitle_words?:number; burn_subtitles?:boolean; voiceover_enabled?:boolean; stock_search_mode?:StockSearchMode}
-export interface NewJob {effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; voiceover_enabled:boolean; subtitles_enabled?:boolean; subtitle_style?:CaptionStyle; subtitle_position?:CaptionPosition; subtitle_size?:CaptionSize; subtitle_color?:CaptionTextColor; subtitle_highlight_color?:CaptionHighlightColor; subtitle_words?:number; burn_subtitles?:boolean; topic:string; stock_search_mode?:StockSearchMode; duration:number; format:VideoFormat; resolution:VideoResolution; frame_rate:FrameRate; voice?:string; bgm:string; tts_provider?:TTSProvider}
+export type UploadKind = "clip"|"voice";
+export interface UploadRecord {id:string; kind:UploadKind; filename:string; size_bytes:number; duration:number; width:number|null; height:number|null; has_audio:boolean; created_at:string; used_by_job:string|null}
+export interface ScriptScene {narration:string; visual_keyword:string}
+export interface CreatorScript {title:string; scenes:ScriptScene[]}
+export interface SplitScriptResult {title:string; scenes:ScriptScene[]; fallback:boolean}
+export interface SceneClip {scene:number; upload_id:string; keep_audio:boolean}
+export interface JobOptions {effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; duration:number; format:VideoFormat; resolution?:string; frame_rate?:FrameRate; voice:string; language?:LanguageCode|string; bgm:string; tts_provider?:TTSProvider; demo_mode?:boolean; bgm_attribution?:string; bgm_title?:string; subtitles_enabled?:boolean; subtitle_style?:CaptionStyle; subtitle_position?:CaptionPosition; subtitle_size?:CaptionSize; subtitle_color?:CaptionTextColor; subtitle_highlight_color?:CaptionHighlightColor; subtitle_words?:number; burn_subtitles?:boolean; voiceover_enabled?:boolean; stock_search_mode?:StockSearchMode; custom_script?:boolean; voice_recording?:boolean; user_clip_count?:number}
+export interface NewJob {effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; voiceover_enabled:boolean; subtitles_enabled?:boolean; subtitle_style?:CaptionStyle; subtitle_position?:CaptionPosition; subtitle_size?:CaptionSize; subtitle_color?:CaptionTextColor; subtitle_highlight_color?:CaptionHighlightColor; subtitle_words?:number; burn_subtitles?:boolean; topic?:string; script?:CreatorScript; voice_upload_id?:string|null; scene_clips?:SceneClip[]; stock_search_mode?:StockSearchMode; duration:number; format:VideoFormat; resolution:VideoResolution; frame_rate:FrameRate; voice?:string; bgm:string; tts_provider?:TTSProvider; language:LanguageCode}
 export interface Job {
   id:string; topic:string; title:string|null; options:JobOptions; status:JobStatus;
   steps:Record<Step,StepState>; attempts:{started_at:string; ended_at:string|null; exit_code:number|null}[];
@@ -29,16 +37,19 @@ export interface Job {
   queue_position:number|null; log?:string[];
 }
 export interface StudioOptions {
+  languages:{code:LanguageCode;name:string}[]; default_language:LanguageCode;
+  elevenlabs_models:ElevenLabsModel[]; elevenlabs_model_defaults:Record<LanguageCode,string>;
   visual_generation?:{modes:VisualGenerationMode[]; default:VisualGenerationMode; configured:boolean; image_model:string; video_model:string; max_scenes:number};
   effects_presets?:{value:EffectsMode;label:string}[];
   stock_search?:{available:boolean;embedding_ready:boolean;weights:MediaRanking["components"]};
-  voices:Voice[]; bgm_files:string[]; bgm_metadata?:import("@/components/audio-library").AudioTrack[]; duration_presets:number[];
+  bgm_files:string[]; bgm_metadata?:import("@/components/audio-library").AudioTrack[]; duration_presets:number[];
   resolution_presets:{value:VideoResolution; label:string}[];
   format_presets?:{value:VideoFormat; label:string; ratio:string; hint:string}[];
   frame_rate_presets:{value:FrameRate; label:string}[];
   captions?:CaptionOptions;
-  defaults:{effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; duration:number; format:VideoFormat; resolution:VideoResolution; frame_rate:FrameRate; voice:string; bgm:string; tts_provider?:TTSProvider; voiceover_enabled?:boolean; stock_search_mode?:StockSearchMode}; fake_mode:boolean;
-  tts_providers?:{id:TTSProvider; label:string; configured:boolean; default_voice:string; voices:Voice[]}[];
+  defaults:{effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; duration:number; format:VideoFormat; resolution:VideoResolution; frame_rate:FrameRate; voice:string; language:LanguageCode; bgm:string; tts_provider?:TTSProvider; voiceover_enabled?:boolean; stock_search_mode?:StockSearchMode}; fake_mode:boolean;
+  tts_providers:{id:TTSProvider; label:string; configured:boolean; default_voice:string; default_voices:Record<LanguageCode,string>; voices:Voice[]}[];
+  tts_fallbacks?:{id:"coqui"|"piper";label:string;ready:boolean;hint:string}[];
 }
 export interface StatusItem {name:string; ok:boolean; hint:string; required:boolean; required_for?:("voiceover"|"subtitles")[]}
 export interface CutawaySource {provider:string;video_id:string;page_url:string;author:string;keyword:string;license_url:string}

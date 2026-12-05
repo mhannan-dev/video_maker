@@ -14,7 +14,7 @@
 - [x] 4.2 Add Off/Subtle studio control defaulting to Subtle, job mode and cutaway credits; verify component payload/default/legacy/credits tests and document the user-facing behavior.
 
 ## 5. Integrated verification
-- [ ] 5.1 Verify full pytest, web tests/lint/build, isolated Playwright effects creation flow and all strict OpenSpec validation pass; report environmental or external-provider limits.
+- [x] 5.1 Verify full pytest, web tests/lint/build, isolated Playwright effects creation flow and all strict OpenSpec validation pass; report environmental or external-provider limits.
 - [ ] 5.2 Render an offline demonstration using retained real footage, narration and Bangla/English key phrases; inspect representative effect frames and record rates/durations/render timing in verification notes.
 
 ## Workflow follow-up

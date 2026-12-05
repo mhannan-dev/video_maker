@@ -297,9 +297,14 @@ def source_scene(scene, index, settings, used, unusable=frozenset(), include_car
 
 
 def source_broll(script, settings, workspace):
+    from .custom_media import broll_record, load_manifest, scene_clips, source_user_clip
+    manifest = load_manifest(workspace)
+    user_clips = scene_clips(manifest)
+    every_scene_assigned = all(index in user_clips for index in range(1, len(script["scenes"]) + 1))
     has_provider = any((settings.pexels_api_key, settings.pixabay_api_key, settings.unsplash_access_key))
     generation_available = settings.visual_generation_mode != "off" and bool(settings.replicate_api_token)
-    if not has_provider and not settings.fallback_cards and not generation_available:
+    if (not has_provider and not settings.fallback_cards and not generation_available
+            and not every_scene_assigned):
         raise ValueError("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     # A previous manifest must not make a partially rebuilt stage look complete.
     workspace.sources.unlink(missing_ok=True)
@@ -314,6 +319,10 @@ def source_broll(script, settings, workspace):
         from .paths import PROJECT_ROOT
         embedder = LocalEmbedder(PROJECT_ROOT)
     for index, scene in enumerate(script["scenes"], 1):
+        if index in user_clips:
+            # The creator's own clip: no search, fill clip or AI generation for this scene.
+            records.append(source_user_clip(user_clips[index], index, scene, workspace))
+            continue
         unusable = set()
         candidates = []
         if settings.stock_search_mode == "intelligent" and has_provider:
@@ -380,7 +389,10 @@ def source_broll(script, settings, workspace):
         logger.warning("%s of %s scenes used text cards", card_count, len(records))
     write_json(workspace.sources, records)
     from .stock_search import broll_inputs
-    write_json(workspace.path("broll_inputs.json"),broll_inputs(script,settings))
+    inputs = broll_inputs(script, settings)
+    if user_clips:
+        inputs["custom_clips"] = broll_record(manifest)
+    write_json(workspace.path("broll_inputs.json"), inputs)
     return records
 
 

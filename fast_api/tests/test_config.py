@@ -234,6 +234,22 @@ def test_temp_retention_days_defaults_can_be_disabled_and_reject_invalid_values(
             Settings.load(None, environ={"TEMP_RETENTION_DAYS": value})
 
 
+def test_daily_log_settings_defaults_environment_and_validation():
+    assert Settings().log_level == "INFO"
+    assert Settings().log_retention_days == 14
+    loaded = Settings.load(None, environ={
+        "LOG_LEVEL": "debug",
+        "LOG_RETENTION_DAYS": "30",
+    })
+    assert loaded.log_level == "DEBUG"
+    assert loaded.log_retention_days == 30
+    with pytest.raises(ValueError, match="LOG_LEVEL"):
+        Settings.load(None, environ={"LOG_LEVEL": "TRACE"})
+    for value in ("0", "3651", "abc"):
+        with pytest.raises(ValueError, match="LOG_RETENTION_DAYS"):
+            Settings.load(None, environ={"LOG_RETENTION_DAYS": value})
+
+
 def test_invalid_values_raise():
     with pytest.raises(ValueError, match="TARGET_DURATION"):
         Settings.load(None, None, {"TARGET_DURATION": "bad"})
@@ -243,6 +259,26 @@ def test_invalid_values_raise():
         Settings(output_resolution="4k")
     with pytest.raises(ValueError, match="TTS_PROVIDER"):
         Settings(tts_provider="polly")
+
+
+def test_local_tts_fallback_settings_and_validation():
+    assert Settings().tts_fallback_providers == ("coqui", "piper")
+    assert Settings().piper_auto_download is True
+    settings = Settings.load(None, environ={
+        "TTS_FALLBACK_PROVIDERS":"piper, coqui",
+        "PIPER_AUTO_DOWNLOAD":"false",
+        "PIPER_DOWNLOAD_TIMEOUT_SECONDS":"90",
+        "COQUI_TTS_LANGUAGE":"bn",
+    })
+    assert settings.tts_fallback_providers == ("piper", "coqui")
+    assert settings.piper_auto_download is False
+    assert settings.piper_download_timeout_seconds == 90
+    assert settings.coqui_tts_language == "bn"
+    for value in ("coqui,unknown", "piper,piper"):
+        with pytest.raises(ValueError, match="TTS_FALLBACK_PROVIDERS"):
+            Settings.load(None, environ={"TTS_FALLBACK_PROVIDERS":value})
+    with pytest.raises(ValueError, match="PIPER_DOWNLOAD_TIMEOUT_SECONDS"):
+        Settings(piper_download_timeout_seconds=10)
 
 
 def test_unsplash_keys_load_and_are_redacted(tmp_path):

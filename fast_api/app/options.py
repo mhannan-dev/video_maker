@@ -15,7 +15,10 @@ from pipeline.config import (
     format_presets,
 )
 from pipeline import media
+from pipeline.local_tts import fallback_status
+from pipeline.languages import LANGUAGES
 from .audio_library import track_info
+from .voices import default_edge_voices, default_elevenlabs_voice, edge_voices, elevenlabs_models, elevenlabs_voices
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
 
@@ -30,54 +33,96 @@ class OptionService:
     def __init__(self, root, fake=False):
         self.root, self.fake = Path(root), fake
         self.cached_voices, self.expires_at = None, 0
-        self.eleven_voices, self.eleven_expires, self.eleven_key = [], 0, None
+        self.eleven_voices, self.eleven_models = [], []
+        self.eleven_voices_loaded = False
+        self.eleven_expires, self.eleven_key = 0, None
 
-    async def elevenlabs_voices(self, settings):
+    async def elevenlabs_catalog(self, settings):
         digest = hashlib.sha256(settings.elevenlabs_api_key.encode()).hexdigest()
         if self.eleven_key != digest or time.monotonic() >= self.eleven_expires:
             self.eleven_key = digest
             self.eleven_voices = []
+            self.eleven_models = []
+            self.eleven_voices_loaded = False
+            voices_loaded = models_loaded = False
             if settings.elevenlabs_api_key and not self.fake:
-                try:
-                    async with httpx.AsyncClient(timeout=5) as client:
+                async with httpx.AsyncClient(timeout=5) as client:
+                    try:
                         result = await client.get("https://api.elevenlabs.io/v2/voices",
                             headers={"xi-api-key":settings.elevenlabs_api_key}, params={"page_size":100})
                         result.raise_for_status()
-                        self.eleven_voices = [{"name":voice["voice_id"], "label":voice["name"],
-                            "locale":voice.get("labels",{}).get("language","Multilingual"),
-                            "gender":voice.get("labels",{}).get("gender","Unknown")}
-                            for voice in result.json().get("voices",[])]
-                except Exception:
-                    pass  # Never return provider exception details that may contain credentials.
-            self.eleven_expires = time.monotonic() + (86400 if self.eleven_voices else 30)
-        return self.eleven_voices or [{"name":settings.elevenlabs_voice_id,
-            "label":"Configured ElevenLabs voice", "locale":"Multilingual", "gender":"Unknown"}]
+                        payload = result.json()
+                        voice_items = payload.get("voices", []) if isinstance(payload, dict) else payload
+                        self.eleven_voices = elevenlabs_voices(voice_items)
+                        self.eleven_voices_loaded = True
+                        voices_loaded = True
+                    except Exception:
+                        pass  # Never return provider exception details that may contain credentials.
+                    try:
+                        result = await client.get("https://api.elevenlabs.io/v1/models",
+                            headers={"xi-api-key":settings.elevenlabs_api_key})
+                        result.raise_for_status()
+                        payload = result.json()
+                        self.eleven_models = elevenlabs_models(
+                            payload.get("models", []) if isinstance(payload, dict) else payload
+                        )
+                        models_loaded = True
+                    except Exception:
+                        pass
+            self.eleven_expires = time.monotonic() + (86400 if voices_loaded and models_loaded else 30)
+        voices = self.eleven_voices if self.eleven_voices_loaded else [default_elevenlabs_voice(settings)]
+        return voices, self.eleven_models
+
+    async def elevenlabs_voice_list(self, settings):
+        return (await self.elevenlabs_catalog(settings))[0]
+
+    async def voice_catalog(self, settings=None):
+        settings = settings or self.settings()
+        if self.cached_voices is None or time.monotonic() >= self.expires_at:
+            try:
+                if self.fake:
+                    raise ConnectionError("Offline demo mode")
+                result = await asyncio.wait_for(edge_tts.list_voices(), timeout=5)
+                self.cached_voices = edge_voices(result)
+                if not self.cached_voices:
+                    raise ValueError("Empty voice list")
+            except Exception:
+                self.cached_voices = []
+            defaults = default_edge_voices(settings)
+            for voice in defaults:
+                if not any(current["voice_id"] == voice["voice_id"] for current in self.cached_voices):
+                    self.cached_voices.append(voice)
+            self.expires_at = time.monotonic() + 86400
+        eleven, models = await self.elevenlabs_catalog(settings)
+        return {"edge": self.cached_voices, "elevenlabs": eleven, "elevenlabs_models": models}
 
     def settings(self):
         return Settings.load(self.root / ".env")
 
     async def options(self):
         settings = self.settings()
-        if self.cached_voices is None or time.monotonic() >= self.expires_at:
-            try:
-                if self.fake:
-                    raise ConnectionError("Offline demo mode")
-                result = await asyncio.wait_for(edge_tts.list_voices(), timeout=5)
-                self.cached_voices = [{"name": voice["ShortName"], "locale": voice["Locale"],
-                                       "gender": voice["Gender"]} for voice in result]
-                if not self.cached_voices:
-                    raise ValueError("Empty voice list")
-            except Exception:
-                self.cached_voices = [{"name":settings.tts_voice,
-                    "locale":"-".join(settings.tts_voice.split("-")[:2]), "gender":"Unknown"}]
-            self.expires_at = time.monotonic() + 86400
+        catalogs = await self.voice_catalog(settings)
         files = bgm_files(self.root)
         from pipeline.stock_embeddings import embedding_ready
         from pipeline.stock_search import WEIGHTS
         local_ready = embedding_ready(self.root)
-        eleven_voices = await self.elevenlabs_voices(settings)
+        preferred_edge = {voice["languages"][0]: voice["voice_id"] for voice in default_edge_voices(settings)}
+        edge_defaults = {code: (preferred_edge[code] if any(v["voice_id"] == preferred_edge[code] for v in catalogs["edge"])
+                                else next((v["voice_id"] for v in catalogs["edge"] if code in (v["languages"] or [])), preferred_edge[code]))
+                         for code in LANGUAGES}
+        eleven_defaults = {}
+        for code in LANGUAGES:
+            configured = next((voice for voice in catalogs["elevenlabs"]
+                               if voice["voice_id"] == settings.elevenlabs_voice_id), None)
+            candidate = next((voice for voice in catalogs["elevenlabs"]
+                              if voice["languages"] is None or "multilingual" in (voice["languages"] or [])
+                              or code in (voice["languages"] or [])), None)
+            eleven_defaults[code] = (configured or candidate or {"voice_id":settings.elevenlabs_voice_id})["voice_id"]
+        default_voice = (edge_defaults if settings.tts_provider == "edge" else eleven_defaults)[settings.language]
         music = Path(settings.bgm_file).name if settings.bgm_file and Path(settings.bgm_file).name in files else "random"
-        return {"voices":self.cached_voices, "bgm_files":files, "bgm_metadata":[info for name in files if (info := track_info(self.root, name))], "duration_presets":[10,15,20,30,60],
+        return {"languages":[{"code":code,"name":language.name} for code,language in LANGUAGES.items()],
+            "default_language":settings.language, "bgm_files":files,
+            "bgm_metadata":[info for name in files if (info := track_info(self.root, name))], "duration_presets":[10,15,20,30,60],
             "stock_search":{"available":local_ready and bool(settings.deepseek_api_key),
                             "embedding_ready":local_ready,"weights":WEIGHTS},
             "visual_generation":{"modes":["off","image","video"],"default":"off",
@@ -110,26 +155,32 @@ class OptionService:
                     "words":settings.sub_max_words,
                     "burn":settings.burn_subtitles,
                 }},
+            "elevenlabs_models":catalogs["elevenlabs_models"],
+            "elevenlabs_model_defaults":{"bn":settings.elevenlabs_model_id_bn or settings.elevenlabs_model_id,
+                                         "en":settings.elevenlabs_model_id},
             "defaults":{"duration":settings.target_duration, "format":settings.video_format,
                         "effects_mode":settings.effects_mode,
                         "stock_search_mode":settings.stock_search_mode,
                         "visual_generation_mode":"off",
-                        "voice":settings.elevenlabs_voice_id if settings.tts_provider=="elevenlabs" else settings.tts_voice,
+                        "language":settings.language, "voice":default_voice,
                         "tts_provider":settings.tts_provider, "bgm":"none" if settings.bgm_disabled else music,
                         "resolution":"720p", "frame_rate":settings.frame_rate,
                         "voiceover_enabled":settings.voiceover_enabled},
             "tts_providers":[
                 {"id":"edge", "label":"Microsoft Edge TTS", "configured":True,
-                 "default_voice":settings.tts_voice, "voices":self.cached_voices},
+                 "default_voice":edge_defaults[settings.language], "default_voices":edge_defaults,
+                 "voices":catalogs["edge"]},
                 {"id":"elevenlabs", "label":"ElevenLabs", "configured":bool(settings.elevenlabs_api_key),
-                 "default_voice":settings.elevenlabs_voice_id, "voices":eleven_voices}],
+                 "default_voice":settings.elevenlabs_voice_id, "default_voices":eleven_defaults,
+                 "voices":catalogs["elevenlabs"]}],
+            "tts_fallbacks":fallback_status(settings),
             "fake_mode":self.fake}
 
     def status(self):
         settings = self.settings()
         from pipeline.stock_embeddings import embedding_ready
         ffmpeg = media.ffmpeg_available()
-        return [
+        status_items = [
             {"name":"Intelligent stock search", "ok":embedding_ready(self.root) and bool(settings.deepseek_api_key),
              "hint":"Optional: install fast_api/requirements-search.txt, then run python -m pipeline.stock_embeddings --prepare from fast_api/; needs DEEPSEEK_API_KEY",
              "required":False},
@@ -149,3 +200,7 @@ class OptionService:
              "hint":"Set ELEVENLABS_API_KEY in .env to use ElevenLabs voices",
              "required":False, "required_for":["voiceover"]},
         ]
+        status_items.extend({"name":f"{item['label']} TTS fallback", "ok":item["ready"],
+                            "hint":item["hint"], "required":False}
+                           for item in fallback_status(settings))
+        return status_items

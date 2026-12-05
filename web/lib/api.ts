@@ -1,4 +1,4 @@
-import type {Job,QaReport} from "./types";
+import type {Job,QaReport,UploadKind,UploadRecord} from "./types";
 
 export class ApiUnreachable extends Error {
   constructor(){super("Backend not running — start it with .\\run.ps1"); this.name="ApiUnreachable";}
@@ -32,6 +32,45 @@ export async function api<T>(path:string, init:RequestInit={}):Promise<T>{
   }
   if(!response.ok) throw new ActionError(typeof body?.detail==="string"?body.detail:"The request could not be completed.",response.status);
   return body as T;
+}
+const csrfToken=()=>{
+  if(typeof document==="undefined")return undefined;
+  return document.cookie.split("; ").find(cookie=>cookie.startsWith("vm_csrf="))?.slice("vm_csrf=".length);
+};
+/** Upload one raw file to the staging area, reporting progress as a percentage. */
+export function uploadFile(kind:UploadKind,file:File,onProgress?:(percent:number)=>void):Promise<UploadRecord>{
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open("POST",`/api/uploads?kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(file.name)}`);
+    const csrf=csrfToken();
+    if(csrf)xhr.setRequestHeader("X-CSRF-Token",decodeURIComponent(csrf));
+    xhr.upload.onprogress=event=>{
+      if(event.lengthComputable&&onProgress)onProgress(Math.round((event.loaded/event.total)*100));
+    };
+    xhr.onerror=()=>reject(new ApiUnreachable());
+    xhr.onabort=()=>reject(new ApiUnreachable());
+    xhr.onload=()=>{
+      if(xhr.status>=500){reject(new ApiUnreachable());return;}
+      if(xhr.status===401&&typeof window!=="undefined")window.dispatchEvent(new Event("auth:unauthorized"));
+      let body:unknown=null;
+      try{body=xhr.responseText?JSON.parse(xhr.responseText):null;}catch{body=null;}
+      if(xhr.status===422){
+        const fields:Record<string,string>={};
+        for(const error of (body as {detail?:{loc?:string[];msg?:string}[]})?.detail||[])fields[String(error.loc?.at(-1)||"form")]=error.msg||"Invalid value";
+        reject(new FieldErrors(fields));return;
+      }
+      if(xhr.status<200||xhr.status>=300){
+        const detail=(body as {detail?:unknown})?.detail;
+        reject(new ActionError(typeof detail==="string"?detail:"The request could not be completed.",xhr.status));return;
+      }
+      resolve(body as UploadRecord);
+    };
+    xhr.send(file);
+  });
+}
+/** Delete an upload that no job has used yet. */
+export async function deleteUpload(id:string):Promise<void>{
+  await api<null>(`/uploads/${encodeURIComponent(id)}`,{method:"DELETE"});
 }
 export const activeRefresh=(value?:Job|Job[])=>{
   // SWR creates its first polling timer before the initial fetch resolves.

@@ -21,6 +21,7 @@ htmlcov/
 # --- Local tooling and logs ---
 .tools/
 *.log
+fast_api/logs/
 
 # --- Web (web/.gitignore covers the rest) ---
 web/node_modules/
@@ -53,5 +54,7 @@ desktop.ini
 
 # Isolated Playwright runs (web/playwright.codex.config.ts)
 .playwright-data/
+.playwright-data-e2e-*/
 .playwright-test.db
 web/.next-playwright/
+web/.next-playwright-e2e-*/

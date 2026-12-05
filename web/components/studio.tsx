@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { api, FieldErrors, subtitleUrl, videoUrl } from "@/lib/api";
-import { STEPS, type Job, type QaReport, type JobStatus, type Source, type StudioOptions, type StatusItem, type StockSearchMode, type EffectsMode, type VisualGenerationMode, type TTSProvider, type VideoFormat, type VideoResolution, type FrameRate, type CaptionStyle, type CaptionPosition, type CaptionSize, type CaptionTextColor, type CaptionHighlightColor, type CaptionDefaults } from "@/lib/types";
+import { STEPS, type Job, type QaReport, type JobStatus, type Source, type StudioOptions, type StatusItem, type StockSearchMode, type EffectsMode, type VisualGenerationMode, type TTSProvider, type LanguageCode, type VideoFormat, type VideoResolution, type FrameRate, type CaptionStyle, type CaptionPosition, type CaptionSize, type CaptionTextColor, type CaptionHighlightColor, type CaptionDefaults } from "@/lib/types";
 import { Icon } from "./shell";
 import { AudioLibraryImport, type AudioTrack } from "./audio-library";
 import { CutawayCredit } from "./cutaway-credit";
@@ -11,6 +11,7 @@ import { SourceRanking } from "./source-ranking";
 import { TOPIC_EXAMPLES, type TopicExample } from "@/lib/topic-examples";
 import { canvasFormats, canvasRatio } from "@/lib/canvas";
 import { SidebarPlayer } from "./sidebar-player";
+import { OwnMedia, EMPTY_OWN_MEDIA, type OwnMediaValue } from "./own-media";
 
 export const stepLabels: Record<string, string> = { script: "Script", broll: "B-roll footage", voiceover: "Voiceover", subtitles: "Subtitles", render: "Final render" };
 const statusLabels: Record<JobStatus, string> = { queued: "Queued", running: "In progress", succeeded: "Completed", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
@@ -20,6 +21,7 @@ const jobDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric
 const formatJobDate = (value: string) => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "" : jobDate.format(date); };
 const captionFallback: CaptionDefaults = { style: "outline", position: "bottom", size: "medium", text_color: "white", highlight_color: "yellow", words: 6, burn: true };
 const capitalise = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+const languageName = (value?: string) => value?.toLowerCase().startsWith("bn") || value?.toLowerCase() === "bangla" || value?.toLowerCase() === "bengali" || value === "বাংলা" ? "Bangla" : "English";
 function captionSummary(options: Job["options"]) {
   if (!options.subtitles_enabled) return "Subtitles: off";
   const style = options.subtitle_style || "outline";
@@ -34,23 +36,30 @@ export function Badge({ status }: { status: JobStatus }) { return <span classNam
 export function Intro({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: string; children?: React.ReactNode }) {
   return <div className="page-intro"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{children || <div className="intro-mark"><Icon name="spark" size={23} /></div>}</div>;
 }
-export function SetupWarning({ items, voiceoverEnabled = true, subtitlesEnabled = false, provider = "edge" }: { items: StatusItem[]; voiceoverEnabled?: boolean; subtitlesEnabled?: boolean; provider?: TTSProvider }) {
+export function SetupWarning({ items, voiceoverEnabled = true, subtitlesEnabled = false, provider = "edge", allowVoiceoverFallback = false }: { items: StatusItem[]; voiceoverEnabled?: boolean; subtitlesEnabled?: boolean; provider?: TTSProvider; allowVoiceoverFallback?: boolean }) {
   const missing = items.filter(item => {
     if (item.ok) return false;
     if (!item.required_for?.length) return item.required;
     return item.required_for.some(feature =>
-      (feature === "voiceover" && voiceoverEnabled && provider === "elevenlabs") ||
+      (feature === "voiceover" && voiceoverEnabled && provider === "elevenlabs" && !allowVoiceoverFallback) ||
       (feature === "subtitles" && voiceoverEnabled && subtitlesEnabled));
   });
   return missing.length ? <div className="warning" role="alert"><strong>A quick setup before your first video.</strong><ul>{missing.map(item => <li key={item.name}>{item.hint}</li>)}</ul><Link href="/setup">View setup checklist →</Link></div> : null;
 }
 export function NewVideoForm({ options, status, onCreated, latestJob = null }: { options: StudioOptions; status: StatusItem[]; onCreated: (job: Job) => void; latestJob?: Job | null }) {
-  const providers = options.tts_providers || [{ id: "edge" as TTSProvider, label: "Microsoft Edge TTS", configured: true, default_voice: options.defaults.voice, voices: options.voices }];
+  const providers = options.tts_providers;
   const defaultProvider = options.defaults.tts_provider || "edge";
   const [provider, setProvider] = useState<TTSProvider>(defaultProvider);
+  const [language, setLanguage] = useState<LanguageCode>(options.default_language);
   const [chooseProvider, setChooseProvider] = useState(false);
   const [voiceoverEnabled, setVoiceoverEnabled] = useState(options.defaults.voiceover_enabled ?? true);
   const selected = providers.find(item => item.id === provider) || providers[0];
+  const visibleVoices = selected.voices.filter(item => item.languages === null || item.languages.includes(language) || item.languages.includes("multilingual"));
+  const elevenlabsModelId = options.elevenlabs_model_defaults[language];
+  const elevenlabsModel = options.elevenlabs_models.find(item => item.model_id === elevenlabsModelId);
+  const elevenlabsModelUnsupported = provider === "elevenlabs" && voiceoverEnabled && !!elevenlabsModel &&
+    (elevenlabsModel.can_do_text_to_speech === false || (elevenlabsModel.languages !== null && !elevenlabsModel.languages.includes(language)));
+  const localFallbackReady = options.tts_fallbacks?.some(item => item.ready) ?? false;
   const [stockSearchMode, setStockSearchMode] = useState<StockSearchMode>(options.defaults.stock_search_mode ?? "standard");
   const [visualGenerationMode, setVisualGenerationMode] = useState<VisualGenerationMode>(options.visual_generation?.default ?? "off");
   const searchUnavailable = stockSearchMode === "intelligent" && !options.fake_mode && !options.stock_search?.available;
@@ -59,6 +68,11 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
   const topicLength = Array.from(trimmedTopic).length;
   const [duration, setDuration] = useState(15);
   const maxTopicLength = topicLimitFor(duration);
+  const [ownMedia, setOwnMedia] = useState<OwnMediaValue>(EMPTY_OWN_MEDIA);
+  const ownScript = ownMedia.script;
+  const hasOwnScript = !!ownScript;
+  const recordingInUse = hasOwnScript && !!ownMedia.voiceUploadId;
+  const narrationEnabled = recordingInUse || voiceoverEnabled;
   const [format, setFormat] = useState<VideoFormat>(options.defaults.format);
   const [resolution, setResolution] = useState<VideoResolution>(options.defaults.resolution);
   const [effectsMode, setEffectsMode] = useState<EffectsMode>("subtle");
@@ -117,8 +131,14 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
     if (!on) {
       // Off means "use the studio default": reset provider and its default voice.
       setProvider(defaultProvider);
-      setVoice(providers.find(item => item.id === defaultProvider)?.default_voice ?? options.defaults.voice);
+      const defaults = providers.find(item => item.id === defaultProvider);
+      setVoice(defaults?.default_voices[language] ?? defaults?.default_voice ?? options.defaults.voice);
     }
+  }
+  function changeLanguage(value: LanguageCode) {
+    setLanguage(value);
+    const current = providers.find(item => item.id === provider);
+    setVoice(current?.default_voices[value] ?? current?.default_voice ?? options.defaults.voice);
   }
   function toggleVoiceover(enabled: boolean) {
     setVoiceoverEnabled(enabled);
@@ -126,8 +146,8 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!trimmedTopic) { setErrors({ topic: "Tell us what your video is about." }); return; }
-    if (topicLength > maxTopicLength) { setErrors({ topic: `Keep your topic within ${maxTopicLength} characters.` }); return; }
+    if (!hasOwnScript && !trimmedTopic) { setErrors({ topic: "Tell us what your video is about." }); return; }
+    if (!hasOwnScript && topicLength > maxTopicLength) { setErrors({ topic: `Keep your topic within ${maxTopicLength} characters.` }); return; }
     if (searchUnavailable) { setErrors({stock_search_mode:"Prepare intelligent stock search in Setup first."}); return; }
     setErrors({}); setBusy(true);
     const captionFields = subtitlesEnabled && voiceoverEnabled ? {
@@ -139,26 +159,37 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
       ...(subtitleWords !== captionDefaults.words ? { subtitle_words: subtitleWords } : {}),
       ...(burnSubtitles !== captionDefaults.burn ? { burn_subtitles: burnSubtitles } : {}),
     } : {};
+    const sceneClips = hasOwnScript ? Object.entries(ownMedia.clips)
+      .map(([scene, clip]) => ({ scene: Number(scene), upload_id: clip.uploadId, keep_audio: clip.keepAudio }))
+      .sort((left, right) => left.scene - right.scene) : [];
+    const ownFields = ownScript ? {
+      script: ownScript,
+      ...(ownMedia.voiceUploadId ? { voice_upload_id: ownMedia.voiceUploadId } : {}),
+      ...(sceneClips.length ? { scene_clips: sceneClips } : {}),
+    } : {};
     const body = {
-      topic: trimmedTopic, duration, format, resolution, frame_rate: frameRate, effects_mode: effectsMode, bgm, stock_search_mode: stockSearchMode, visual_generation_mode: visualGenerationMode,
-      voiceover_enabled: voiceoverEnabled, subtitles_enabled: voiceoverEnabled && subtitlesEnabled,
-      ...(voiceoverEnabled ? { voice, tts_provider: provider } : {}),
-      ...captionFields,
+      ...(hasOwnScript ? {} : { topic: trimmedTopic }),
+      duration, format, resolution, frame_rate: frameRate, effects_mode: effectsMode, bgm, stock_search_mode: stockSearchMode, visual_generation_mode: visualGenerationMode,
+      voiceover_enabled: narrationEnabled, subtitles_enabled: narrationEnabled && subtitlesEnabled,
+      language, ...(voiceoverEnabled && !recordingInUse ? { voice, tts_provider: provider } : {}),
+      ...captionFields, ...ownFields,
     };
     try { const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify(body) }); onCreated(job); }
     catch (error) { setErrors(error instanceof FieldErrors ? error.fields : { form: error instanceof Error ? error.message : "Couldn't create the video." }); }
     finally { setBusy(false); }
   }
   return <>
-    {!options.fake_mode && <SetupWarning items={status} voiceoverEnabled={voiceoverEnabled} subtitlesEnabled={subtitlesEnabled} provider={provider} />}
+    {!options.fake_mode && <SetupWarning items={status} voiceoverEnabled={voiceoverEnabled && !recordingInUse} subtitlesEnabled={subtitlesEnabled} provider={provider} allowVoiceoverFallback={localFallbackReady} />}
     {options.fake_mode && <div className="demo-note"><span className="status-dot" />Demo mode · Explore the full workflow with an offline sample. No API calls.</div>}
     <div className="creation-grid"><form className="panel create-panel" onSubmit={submit} noValidate>
       <div className="panel-heading"><div><h2>Make something worth watching</h2><p>You bring the idea. Your studio takes it from here.</p></div><span className="mini-number">01</span></div>
       <div className="form-body">
-        <div className="field"><label htmlFor="topic">What&apos;s your video about? <span className="required-dot">*</span></label><textarea id="topic" placeholder="e.g. Why do we dream?" value={topic} onChange={event => setTopic(event.target.value)} aria-invalid={!!errors.topic} aria-describedby="topic-help topic-error" rows={3} /><div className="field-meta"><span id="topic-help">Say what to cover, who it&apos;s for, and how to end.</span><span className={topicLength > maxTopicLength ? "error-text" : ""}>{topicLength}/{maxTopicLength}</span></div>{errors.topic && <p id="topic-error" className="error-text" role="alert">{errors.topic}</p>}<div className="topic-examples" role="group" aria-label="Example topics"><span>Try an example:</span>{TOPIC_EXAMPLES.map(example => <button key={example.label} type="button" className="example-chip" title={example.text} onClick={() => applyExample(example)}>{example.label}<small>{example.duration}s</small></button>)}</div></div>
+        <div className="field"><label htmlFor="video-language">Video language</label><select id="video-language" value={language} onChange={event => changeLanguage(event.target.value as LanguageCode)}>{options.languages.map(item => <option value={item.code} key={item.code}>{item.name}</option>)}</select><p className="field-hint">Language is used for the script, narration and subtitles.</p></div>
+        <OwnMedia language={language} duration={duration} onChange={setOwnMedia} />
+        {!hasOwnScript && <div className="field"><label htmlFor="topic">What&apos;s your video about? <span className="required-dot">*</span></label><textarea id="topic" placeholder="e.g. Why do we dream?" value={topic} onChange={event => setTopic(event.target.value)} aria-invalid={!!errors.topic} aria-describedby="topic-help topic-error" rows={3} /><div className="field-meta"><span id="topic-help">Say what to cover, who it&apos;s for, and how to end.</span><span className={topicLength > maxTopicLength ? "error-text" : ""}>{topicLength}/{maxTopicLength}</span></div>{errors.topic && <p id="topic-error" className="error-text" role="alert">{errors.topic}</p>}<div className="topic-examples" role="group" aria-label="Example topics"><span>Try an example:</span>{TOPIC_EXAMPLES.map(example => <button key={example.label} type="button" className="example-chip" title={example.text} onClick={() => applyExample(example)}>{example.label}<small>{example.duration}s</small></button>)}</div></div>}
         <div className="field"><label htmlFor="stock-search-mode">Stock video search</label><select id="stock-search-mode" value={stockSearchMode} onChange={event=>setStockSearchMode(event.target.value as StockSearchMode)}><option value="standard">Standard search</option><option value="intelligent">Intelligent search - DeepSeek + semantic ranking</option></select><p className="field-hint">{stockSearchMode === "intelligent" ? "Ranks clips across providers using scene context. Quality and continuity use metadata." : "Finds clips using the scene's visual keywords."}</p>{searchUnavailable && <p className="warning" role="alert">Intelligent search needs setup. <Link href="/setup">Open setup checklist</Link></p>}{errors.stock_search_mode && <p className="error-text" role="alert">{errors.stock_search_mode}</p>}</div>
         <div className="field"><label htmlFor="visual-generation-mode">Unmatched scene visuals</label><select id="visual-generation-mode" value={visualGenerationMode} onChange={event => setVisualGenerationMode(event.target.value as VisualGenerationMode)}><option value="off">Stock footage, photos and text cards</option><option value="image">Generate an AI image when stock is unavailable</option><option value="video">Generate an AI video when stock is unavailable</option></select><p className="field-hint">AI generation is opt-in, runs only after stock search, and may incur charges from the configured provider. Up to {options.visual_generation?.max_scenes ?? 3} scenes can be generated per video.{visualGenerationMode !== "off" && options.visual_generation?.configured ? ` Model: ${visualGenerationMode === "image" ? options.visual_generation.image_model : options.visual_generation.video_model}.` : ""}</p>{!options.visual_generation?.configured && visualGenerationMode !== "off" && <p className="warning" role="status">Replicate is not configured. Unmatched scenes will use the normal text-card fallback. Set up the provider on the server to enable AI generation.</p>}</div>
-        <fieldset className="field"><legend>How long should it video length?</legend><div className="duration-options">{options.duration_presets.map(value => <label key={value} className={duration === value ? "chosen" : ""}><input type="radio" name="duration" value={value} checked={duration === value} onChange={() => setDuration(value)} />{value}<span>sec</span></label>)}</div>{errors.duration && <p className="error-text">{errors.duration}</p>}</fieldset>
+        {hasOwnScript ? <div className="field"><label>Video length</label><p className="field-hint">Set by your {recordingInUse ? "recording" : "script"}.</p></div> : <fieldset className="field"><legend>How long should it video length?</legend><div className="duration-options">{options.duration_presets.map(value => <label key={value} className={duration === value ? "chosen" : ""}><input type="radio" name="duration" value={value} checked={duration === value} onChange={() => setDuration(value)} />{value}<span>sec</span></label>)}</div>{errors.duration && <p className="error-text">{errors.duration}</p>}</fieldset>}
         <fieldset className="field"><legend>Choose your canvas</legend><div className="format-options">{canvasFormats(options.format_presets).map(({value, label, ratio, hint}) => <label key={value} className={format === value ? "chosen" : ""}><input type="radio" name="format" value={value} checked={format === value} onChange={() => setFormat(value)} /><span className={`format-icon ${value}`} /><div><strong>{label}</strong><small>{ratio} · {hint}</small></div><span className="radio-dot" /></label>)}</div></fieldset>
         <div className="field"><label htmlFor="resolution">Video resolution</label><select id="resolution" value={resolution} onChange={event => setResolution(event.target.value as VideoResolution)}>{options.resolution_presets.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select><p className="field-hint">Higher resolution takes longer to render and creates a larger file.</p></div>
         <div className="field"><label htmlFor="frame-rate">Frame rate</label><select id="frame-rate" value={frameRate} onChange={event => setFrameRate(Number(event.target.value) as FrameRate)}>{options.frame_rate_presets.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select><p className="field-hint">Higher frame rates take longer to render and make larger files. Stock footage is usually 24–30 fps.</p>{errors.frame_rate && <p className="error-text" role="alert">{errors.frame_rate}</p>}</div>
@@ -174,7 +205,9 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
             <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
             <span className="switch-text"><strong>Choose voice provider</strong><small>{chooseProvider ? "Pick the text-to-speech service for this video." : `Using the default: ${providers.find(item => item.id === defaultProvider)?.label ?? defaultProvider}.`}</small></span>
           </label>
-          <div className="field-row">{chooseProvider && <div className="field"><label htmlFor="provider">Voice provider</label><select id="provider" value={provider} onChange={event => { const id = event.target.value as TTSProvider; setProvider(id); setVoice(providers.find(item => item.id === id)!.default_voice); }}>{providers.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select>{errors.tts_provider && <p className="error-text">{errors.tts_provider}</p>}</div>}<div className="field"><label htmlFor="voice">Narration voice</label><select id="voice" value={voice} onChange={event => setVoice(event.target.value)}>{selected.voices.map(item => <option key={item.name} value={item.name}>{item.label || item.name.replace("Neural", "")} · {item.locale}</option>)}</select>{errors.voice && <p className="error-text">{errors.voice}</p>}</div></div>
+          <div className="field-row">{chooseProvider && <div className="field"><label htmlFor="provider">Voice provider</label><select id="provider" value={provider} onChange={event => { const id = event.target.value as TTSProvider; setProvider(id); const next = providers.find(item => item.id === id)!; setVoice(next.default_voices[language] ?? next.default_voice); }}>{providers.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select>{errors.tts_provider && <p className="error-text">{errors.tts_provider}</p>}</div>}<div className="field"><label htmlFor="voice">Narration voice</label><select id="voice" value={voice} onChange={event => setVoice(event.target.value)}>{visibleVoices.map(item => <option key={item.voice_id} value={item.voice_id}>{item.label} · {item.locale || (item.languages?.includes("multilingual") ? "Multilingual" : "Language unknown")}</option>)}</select>{errors.voice && <p className="error-text">{errors.voice}</p>}</div></div>
+          {elevenlabsModelUnsupported && <p className="warning" role="alert">ElevenLabs model {elevenlabsModelId} does not support {language === "bn" ? "Bangla" : "English"}. Change the model in server settings before submitting.</p>}
+        {!options.fake_mode && !!options.tts_fallbacks?.length && <p className="field-hint" data-testid="tts-fallback-hint">If the selected provider fails, local fallback: {options.tts_fallbacks.map(item => `${item.label} — ${item.hint}`).join("; ")}.</p>}
           {!selected.configured && !options.fake_mode && !status.some(item => item.name === "ElevenLabs") && <p className="warning" role="alert">Add ELEVENLABS_API_KEY to .env to use ElevenLabs, then refresh this page.</p>}
         </>}
         <div className="field"><label htmlFor="bgm">Background music <span className="optional">OPTIONAL</span></label><select id="bgm" value={bgm} onChange={event => setBgm(event.target.value)} aria-invalid={!!errors.bgm}><option value="random">Surprise me · Random track</option><option value="none">{voiceoverEnabled ? "No music · Voiceover only" : "No music · Silent video"}</option>{musicFiles.map(file => <option value={file} key={file}>{importedTracks.find(track => track.filename === file)?.title || file}</option>)}</select>{errors.bgm && <p className="error-text" role="alert">{errors.bgm}</p>}<p className="field-hint">{voiceoverEnabled ? "Music automatically softens while your narrator speaks." : "Music plays on its own; choose No music for a silent video."}</p>{selectedMusic?.attribution && <div><label htmlFor="selected-attribution">Copy this attribution into your video description</label><textarea id="selected-attribution" readOnly value={selectedMusic.attribution} rows={3} /></div>}<AudioLibraryImport onImported={track => { setImportedTracks(items => [...items, track]); setBgm(track.filename); }} /></div>
@@ -202,7 +235,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
           {errors.subtitles_enabled && <p className="error-text" role="alert">{errors.subtitles_enabled}</p>}
         </fieldset>
         {errors.form && <p className="error-text" role="alert">{errors.form}</p>}
-      </div><div className="form-footer"><span><Icon name="info" size={14} />Your finished video stays local.</span><button className="primary" type="submit" disabled={busy || searchUnavailable || (voiceoverEnabled && !selected.configured && !options.fake_mode)}>{busy ? "Creating your project…" : "Create video"}<Icon name="arrow" size={16} /></button></div>
+      </div><div className="form-footer"><span><Icon name="info" size={14} />Your finished video stays local.</span><button className="primary" type="submit" disabled={busy || searchUnavailable || (elevenlabsModelUnsupported && !recordingInUse) || (!recordingInUse && voiceoverEnabled && !selected.configured && !localFallbackReady && !options.fake_mode)}>{busy ? "Creating your project…" : "Create video"}<Icon name="arrow" size={16} /></button></div>
     </form><aside className="creative-aside">{latestJob && <><div className="preview-caption"><span className="eyebrow">YOUR LATEST VIDEO</span><span className="small muted">Ready to watch</span></div><SidebarPlayer job={latestJob} /></>}<div className={`preview-caption${latestJob ? " after-player" : ""}`}><span className="eyebrow">FROM IDEA TO FRAME</span><span className="small muted">A little inspiration</span></div><div className={`idea-poster ${format}`} aria-hidden="true"><div className="poster-orbit one" /><div className="poster-orbit two" /><div className="poster-top"><span>AI VIDEO MAKER</span><span>{canvasRatio(format)}</span></div><div className="poster-title">{topic.trim() || "Small ideas.\nBig perspectives."}</div><div className="poster-bottom"><span>YOUR NEXT STORY</span><Icon name="play" size={17} /></div>{subtitlesEnabled && <div className={`poster-caption ${subtitleStyle} ${subtitlePosition} ${subtitleSize} text-${subtitleColor}${subtitleStyle === "highlight" ? ` highlight-${subtitleHighlightColor}` : ""}`}>{subtitleStyle === "highlight" ? <>Speak with <span className="caption-active">confidence</span></> : "Speak with confidence"}</div>}</div>{subtitlesEnabled && <div className="preview-caption"><span className="eyebrow">CAPTION PREVIEW</span><span className="small muted">Your words, in sync with the story.</span></div>}<div className="workflow-guide"><h3>One idea. Five simple steps.</h3><p>A complete video, without the timeline.</p><ol>{STEPS.map((step, index) => <li key={step}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{stepLabels[step]}</strong><small>{["An original story, written for your topic", "Footage that brings the story to life", "Your chosen voice sets the tone", "Easy to follow, word by word", "Everything comes together"][index]}</small></div></li>)}</ol></div></aside></div>
   </>;
 }
@@ -211,7 +244,7 @@ export function HistoryTable({ jobs, compact = false }: { jobs: Job[]; compact?:
   const [filter, setFilter] = useState("all");
   const shown = jobs.filter(job => filter === "all" || job.status === filter);
   return <section className="panel"><div className="panel-heading"><div><h2>{compact ? "Your recent projects" : "All projects"} <span className="count-label">{jobs.length}</span></h2>{!compact && <p>Every story you&apos;ve started, all in one place.</p>}</div>{compact ? <Link className="text-link" href="/jobs">View history <Icon name="arrow" size={14} /></Link> : <select className="filter-select" aria-label="Filter by status" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{Object.entries(statusLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select>}</div>
-    {shown.length ? <div className="table-wrap"><table className="history-table"><thead><tr><th>PROJECT</th><th>DURATION</th><th>FORMAT</th><th>STATUS</th><th>CREATED</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{shown.slice(0, compact ? 5 : undefined).map(job => <tr key={job.id}><td><Link className="project-title" href={`/jobs/${job.id}`}><span className="project-thumb"><Icon name="play" size={15} /></span><span>{job.title || job.topic}{job.source === "cli" && <small className="cli-tag">CLI run</small>}</span></Link></td><td>{job.options.duration}s</td><td><span className="format-table">{canvasRatio(job.options.format)}</span></td><td><Badge status={job.status} /></td><td className="date-cell">{formatJobDate(job.created_at)}</td><td><Link href={`/jobs/${job.id}`} aria-label={`Open ${job.topic}`}><Icon name="chevron" size={15} /></Link></td></tr>)}</tbody></table></div> : <div className="empty"><div className="empty-icon"><Icon name="play" size={24} /></div><h3>{jobs.length ? "No projects with this status" : "Your first story starts here"}</h3><p>{jobs.length ? "Try another filter to find your projects." : "Create a video above. Your projects will appear here."}</p></div>}
+    {shown.length ? <div className="table-wrap"><table className="history-table"><thead><tr><th>PROJECT</th><th>LANGUAGE</th><th>DURATION</th><th>FORMAT</th><th>STATUS</th><th>CREATED</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{shown.slice(0, compact ? 5 : undefined).map(job => <tr key={job.id}><td><Link className="project-title" href={`/jobs/${job.id}`}><span className="project-thumb"><Icon name="play" size={15} /></span><span>{job.title || job.topic}{job.source === "cli" && <small className="cli-tag">CLI run</small>}</span></Link></td><td>{languageName(job.options.language)}</td><td>{job.options.duration}s</td><td><span className="format-table">{canvasRatio(job.options.format)}</span></td><td><Badge status={job.status} /></td><td className="date-cell">{formatJobDate(job.created_at)}</td><td><Link href={`/jobs/${job.id}`} aria-label={`Open ${job.topic}`}><Icon name="chevron" size={15} /></Link></td></tr>)}</tbody></table></div> : <div className="empty"><div className="empty-icon"><Icon name="play" size={24} /></div><h3>{jobs.length ? "No projects with this status" : "Your first story starts here"}</h3><p>{jobs.length ? "Try another filter to find your projects." : "Create a video above. Your projects will appear here."}</p></div>}
   </section>;
 }
 
@@ -232,7 +265,7 @@ export function JobView({ job, sources, onAction, qa }: { job: Job; sources: Sou
     setError(""); setBusy(true);
     try { await onAction(name); } catch (error) { setError(error instanceof Error ? error.message : "Action failed. Please try again."); } finally { setBusy(false); }
   }
-  return <><Link className="back-link" href="/jobs">← Back to projects</Link><Intro eyebrow="YOUR VIDEO PROJECT" title={job.title || job.topic} description={`${job.options.duration} second target · ${canvasRatio(job.options.format)} · ${job.options.resolution || "1080p"} · ${job.options.frame_rate ?? 30} fps · ${job.options.effects_mode === "subtle" ? "Subtle effects" : "Effects off"}${providerLabel} · ${audioMode(job.options)}${job.options.stock_search_mode === "intelligent" ? " · Intelligent stock search" : " · Standard stock search"} · ${captionSummary(job.options)}`}><div className="actions"><Badge status={job.status} />{active ? <button className="danger" disabled={busy} onClick={() => action("cancel")}>Cancel</button> : job.status !== "succeeded" && <button className="primary" disabled={busy || !job.resumable} onClick={() => action("resume")}>Resume<Icon name="arrow" size={15} /></button>}</div></Intro>
+  return <><Link className="back-link" href="/jobs">← Back to projects</Link><Intro eyebrow="YOUR VIDEO PROJECT" title={job.title || job.topic} description={`${job.options.duration} second target · ${languageName(job.options.language)} · ${canvasRatio(job.options.format)} · ${job.options.resolution || "1080p"} · ${job.options.frame_rate ?? 30} fps · ${job.options.effects_mode === "subtle" ? "Subtle effects" : "Effects off"}${providerLabel} · ${audioMode(job.options)}${job.options.stock_search_mode === "intelligent" ? " · Intelligent stock search" : " · Standard stock search"} · ${captionSummary(job.options)}`}><div className="actions"><Badge status={job.status} />{active ? <button className="danger" disabled={busy} onClick={() => action("cancel")}>Cancel</button> : job.status !== "succeeded" && <button className="primary" disabled={busy || !job.resumable} onClick={() => action("resume")}>Resume<Icon name="arrow" size={15} /></button>}</div></Intro>
     {error && <p className="warning" role="alert">{error}</p>}
     {!job.resumable && job.status !== "succeeded" && <p className="warning">This CLI run has no saved script to resume. Start a new video with the same topic.</p>}
     <section className="panel progress-panel"><div className="panel-heading"><div><h2>{job.status === "succeeded" ? "Your story is ready" : "Bringing your story to life"}</h2><p>{audioMode(job.options)} · {job.status === "queued" ? `In the queue${job.queue_position ? ` · Position ${job.queue_position}` : ""}. Your studio makes one video at a time.` : `${completed} of 5 steps complete`}</p></div><span className="progress-number">{Math.round(completed / 5 * 100)}<small>%</small></span></div><div className="progress-track"><span style={{ width: `${completed / 5 * 100}%` }} /></div><ol className="step-list">{STEPS.map((step, index) => <li key={step} className={`step ${job.steps[step]}`}><span className="step-number">{["done", "skipped"].includes(job.steps[step]) ? <Icon name="check" size={16} /> : index + 1}</span><strong>{stepLabels[step]}</strong><small>{job.steps[step]}</small></li>)}</ol></section>

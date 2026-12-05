@@ -288,8 +288,12 @@ class Workspace:
         step: str,
         output_dir: Path | str | None = None,
         render_options: dict[str, Any] | None = None,
+        broll_options: dict[str, Any] | None = None,
     ) -> bool:
-        """Return True when all declared outputs for step exist and are valid."""
+        """Return True when all declared outputs for step exist and are valid.
+
+        broll_options is stock_search.broll_settings(settings); without it the B-roll inputs are not compared.
+        """
         if step not in {"script", "broll", "voiceover", "subtitles", "render"}:
             raise ValueError(f"Unknown pipeline step: {step}")
         if self.path("pruned.json").is_file():
@@ -317,22 +321,19 @@ class Workspace:
             except (OSError, json.JSONDecodeError):
                 return False
             count = len(script["scenes"])
-            if render_options and render_options.get("stock_search"):
-                search = render_options["stock_search"]
-                expected = {"script":script, "format":render_options["video_format"],
-                            "resolution":render_options["output_resolution"], "search":search}
-                # Mirror stock_search.broll_inputs so a stored record can actually match.
-                fallbacks = render_options.get("visual_fallbacks")
-                if isinstance(fallbacks, dict):
-                    expected["providers"] = fallbacks.get("providers")
-                    expected["visual_fallbacks"] = {key: fallbacks.get(key)
-                                                    for key in ("photos", "cards", "keyword")}
-                    expected["ai_generation"] = render_options.get("ai_generation")
-                effects = render_options.get("effects_mode", "off")
-                if effects == "subtle":
-                    expected["effects"] = "subtle"
+            if broll_options:
+                # Same record stock_search.broll_inputs writes.
+                expected = {"script": script, **broll_options}
+                from .custom_media import broll_record, load_manifest
+                try:
+                    creator_clips = broll_record(load_manifest(self))
+                except (OSError, ValueError):
+                    return False
+                if creator_clips:
+                    expected["custom_clips"] = creator_clips
                 stored = self.path("broll_inputs.json")
-                if stored.exists() or search["mode"] == "intelligent" or effects == "subtle":
+                if (stored.exists() or broll_options["search"]["mode"] == "intelligent"
+                        or broll_options.get("effects") == "subtle"):
                     if not self.inputs_match("broll_inputs.json",expected):
                         return False
             if not isinstance(sources, list) or len(sources) != count:

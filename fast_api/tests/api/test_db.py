@@ -114,7 +114,7 @@ def test_migration_creates_tables_and_second_upgrade_is_noop():
     upgrade_to_head(engine)
     with engine.connect() as connection:
         version_after = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-    assert version_before == version_after == "0004_add_ai_source_metadata"
+    assert version_before == version_after == "0005_media_usage_and_licences"
     engine.dispose()
 
 
@@ -231,4 +231,23 @@ def test_ai_source_metadata_migration_preserves_existing_rows_and_downgrades():
         columns = {column["name"] for column in inspect(connection).get_columns("job_sources")}
         assert "model" not in columns and "generation_mode" not in columns
         assert connection.exec_driver_sql("SELECT video_id FROM job_sources").scalar_one() == "1"
+    engine.dispose()
+
+
+def test_media_usage_and_licence_migration_upgrades_and_downgrades():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    with engine.begin() as connection:
+        config = alembic_config(connection)
+        command.upgrade(config, "0004_add_ai_source_metadata")
+        command.upgrade(config, "0005_media_usage_and_licences")
+        assert "media_usage" in inspect(connection).get_table_names()
+        columns = {column["name"] for column in inspect(connection).get_columns("job_sources")}
+        assert {"license_id", "license_version"} <= columns
+        indexes = {index["name"] for index in inspect(connection).get_indexes("media_usage")}
+        assert {"ix_media_usage_workspace_used_at", "ix_media_usage_workspace_provider_video"} <= indexes
+
+        command.downgrade(config, "0004_add_ai_source_metadata")
+        assert "media_usage" not in inspect(connection).get_table_names()
+        columns = {column["name"] for column in inspect(connection).get_columns("job_sources")}
+        assert "license_id" not in columns and "license_version" not in columns
     engine.dispose()

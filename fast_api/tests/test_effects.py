@@ -9,7 +9,7 @@ from pipeline.effects import (cutaway_path, key_phrase, motion_filter, public_cu
                               scene_command, source_cutaways, write_key_text)
 from pipeline.render import render_fingerprint
 from pipeline.script_gen import generate_script, validate_script
-from pipeline.stock_search import broll_inputs
+from pipeline.stock_search import broll_inputs, broll_settings
 from pipeline.workspace import Workspace, write_json
 
 
@@ -116,15 +116,15 @@ def test_effects_resume_requires_matching_inputs_and_recorded_media(tmp_path):
     write_json(workspace.sources,[{"scene_index":1}])
     plain=Settings(language="en")
     subtle=replace(plain,effects_mode="subtle")
-    assert workspace.done("broll",render_options=render_fingerprint(plain))
-    assert not workspace.done("broll",render_options=render_fingerprint(subtle))
+    assert workspace.done("broll",render_options=render_fingerprint(plain),broll_options=broll_settings(plain))
+    assert not workspace.done("broll",render_options=render_fingerprint(subtle),broll_options=broll_settings(subtle))
     write_json(workspace.path("broll_inputs.json"),broll_inputs(script,subtle))
-    assert workspace.done("broll",render_options=render_fingerprint(subtle))
+    assert workspace.done("broll",render_options=render_fingerprint(subtle),broll_options=broll_settings(subtle))
     write_json(workspace.sources,[{"scene_index":1,"cutaway":credit()}])
-    assert not workspace.done("broll",render_options=render_fingerprint(subtle))
+    assert not workspace.done("broll",render_options=render_fingerprint(subtle),broll_options=broll_settings(subtle))
     cutaway_path(workspace,1).touch()
-    assert workspace.done("broll",render_options=render_fingerprint(subtle))
-    assert not workspace.done("broll",render_options=render_fingerprint(plain))
+    assert workspace.done("broll",render_options=render_fingerprint(subtle),broll_options=broll_settings(subtle))
+    assert not workspace.done("broll",render_options=render_fingerprint(plain),broll_options=broll_settings(plain))
     no_captions=replace(subtle,subtitles_enabled=False)
     assert render_fingerprint(no_captions)!=render_fingerprint(replace(no_captions,sub_font="Custom Font"))
 

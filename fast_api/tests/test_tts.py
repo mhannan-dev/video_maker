@@ -59,7 +59,7 @@ def test_scene_assembly_gap_durations_and_concat(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.25, 2.25, 3.5]))
     durations = tts.voiceover(
         {"scenes":[{"narration":"one"},{"narration":"two"}]},
-        Settings(verify_tts_language=False),
+        Settings(verify_tts_language=False, tts_fallback_providers=()),
         ws,
     )
     assert durations == read_json(ws.durations) == [1.25, 2.25]
@@ -196,8 +196,9 @@ def test_elevenlabs_missing_key_and_auth_error(monkeypatch, tmp_path):
     import requests
 
     ws = Workspace.create(tmp_path, "el-err")
-    with pytest.raises(ValueError, match="ELEVENLABS_API_KEY"):
-        tts.voiceover({"scenes": [{"narration": "hello"}]}, Settings(tts_provider="elevenlabs"), ws)
+    with pytest.raises(RuntimeError, match="ELEVENLABS_API_KEY"):
+        tts.voiceover({"scenes": [{"narration": "hello"}]},
+                      Settings(tts_provider="elevenlabs", tts_fallback_providers=()), ws)
 
     unauth_resp = MagicMock()
     unauth_resp.__enter__.return_value = unauth_resp
@@ -209,3 +210,107 @@ def test_elevenlabs_missing_key_and_auth_error(monkeypatch, tmp_path):
     with pytest.raises(requests.HTTPError):
         tts.synthesize_elevenlabs("hello", tmp_path / "out.mp3", "bad-key")
     assert post.call_count == 1
+
+
+def test_edge_failure_falls_back_to_piper_for_all_scenes(monkeypatch, tmp_path, caplog):
+    ws = Workspace.create(tmp_path, "piper-fallback")
+    monkeypatch.setattr(tts, "list_edge_voices", lambda: [{"ShortName":"en-US-test", "Locale":"en-US"}])
+
+    def fail_edge(text, path, *args):
+        path.write_bytes(b"partial")
+        raise ConnectionError("edge offline")
+
+    monkeypatch.setattr(tts, "synthesize", fail_edge)
+    local_calls = []
+
+    def piper(provider, text, path, settings, language):
+        local_calls.append((provider, text))
+        path.write_bytes(b"local wav")
+
+    monkeypatch.setattr(tts, "synthesize_local", piper)
+    monkeypatch.setattr(tts, "run_ffmpeg", lambda args, **kwargs: Path(args[-1]).write_bytes(b"wav"))
+    monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.0, 1.0, 2.0]))
+    monkeypatch.setattr(tts, "verify_spoken_language", lambda *args: None)
+
+    with caplog.at_level("INFO", logger="pipeline.tts"):
+        result = tts.voiceover(
+            {"scenes":[{"narration":"one"},{"narration":"two"}]},
+            Settings(tts_fallback_providers=("piper",), verify_tts_language=False), ws,
+        )
+    assert result == [1.0, 1.0]
+    assert local_calls == [("piper", "one"), ("piper", "two")]
+    assert ws.voiceover.is_file() and ws.durations.is_file()
+    assert "Voiceover synthesized with piper" in caplog.text
+
+
+def test_fallback_restarts_all_scenes_after_late_primary_failure(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path, "restart-fallback")
+    monkeypatch.setattr(tts, "list_edge_voices", lambda: [{"ShortName":"en-US-test", "Locale":"en-US"}])
+    edge_calls, local_calls = [], []
+
+    def edge(text, path, *args):
+        edge_calls.append(text)
+        if text == "two":
+            raise ConnectionError("late failure")
+        path.write_bytes(b"edge")
+
+    def piper(provider, text, path, settings, language):
+        local_calls.append(text)
+        path.write_bytes(b"piper")
+
+    monkeypatch.setattr(tts, "synthesize", edge)
+    monkeypatch.setattr(tts, "synthesize_local", piper)
+    monkeypatch.setattr(tts, "run_ffmpeg", lambda args, **kwargs: Path(args[-1]).write_bytes(b"wav"))
+    monkeypatch.setattr(tts, "probe_duration", lambda path: 2.0 if Path(path) == ws.voiceover else 1.0)
+    monkeypatch.setattr(tts, "verify_spoken_language", lambda *args: None)
+
+    tts.voiceover(
+        {"scenes":[{"narration":"one"},{"narration":"two"}]},
+        Settings(tts_fallback_providers=("piper",), verify_tts_language=False), ws,
+    )
+    assert edge_calls == ["one", "two"]
+    assert local_calls == ["one", "two"]
+    assert ws.audio(1).read_bytes() == b"piper"
+
+
+def test_fallbacks_are_attempted_in_configured_order(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path, "ordered-fallback")
+    monkeypatch.setattr(tts, "list_edge_voices", lambda: [{"ShortName":"en-US-test", "Locale":"en-US"}])
+    monkeypatch.setattr(tts, "synthesize", lambda *args: (_ for _ in ()).throw(ConnectionError("edge down")))
+    calls = []
+
+    def local(provider, text, path, settings, language):
+        calls.append(provider)
+        if provider == "coqui":
+            raise RuntimeError("model unavailable")
+        path.write_bytes(b"piper")
+
+    monkeypatch.setattr(tts, "synthesize_local", local)
+    monkeypatch.setattr(tts, "run_ffmpeg", lambda args, **kwargs: Path(args[-1]).write_bytes(b"wav"))
+    monkeypatch.setattr(tts, "probe_duration", Mock(side_effect=[1.0, 1.0]))
+    monkeypatch.setattr(tts, "verify_spoken_language", lambda *args: None)
+    tts.voiceover(
+        {"scenes":[{"narration":"one"}]},
+        Settings(tts_fallback_providers=("coqui", "piper"), verify_tts_language=False), ws,
+    )
+    assert calls == ["coqui", "piper"]
+
+
+def test_fallback_failure_clears_partial_audio_and_reports_providers(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path, "all-tts-fail")
+    monkeypatch.setattr(tts, "list_edge_voices", lambda: [{"ShortName":"en-US-test", "Locale":"en-US"}])
+
+    def fail_edge(text, path, *args):
+        path.write_bytes(b"partial")
+        raise ConnectionError("primary failure")
+
+    monkeypatch.setattr(tts, "synthesize", fail_edge)
+    monkeypatch.setattr(tts, "synthesize_local", lambda *args: (_ for _ in ()).throw(RuntimeError("fallback failure")))
+    with pytest.raises(RuntimeError, match="edge:.*piper:"):
+        tts.voiceover(
+            {"scenes":[{"narration":"one"}]},
+            Settings(tts_fallback_providers=("piper",), verify_tts_language=False), ws,
+        )
+    assert not ws.audio(1).exists()
+    assert not ws.voiceover.exists()
+    assert not ws.durations.exists()

@@ -11,12 +11,15 @@ from threading import Event, Thread
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from .jobs import JobStore, scrub
 from .runner import JobRunner
 from .options import OptionService, bgm_files
-from .schemas import CreateJob, QuickLogin
+from .schemas import CreateJob, QuickLogin, SplitScript
+from pipeline.script_gen import split_script
 from .audio_library import ImportTrack, import_track, track_info, MAX_REQUEST_BYTES
+from .uploads import (UploadError, UploadStore, creator_media, media_options, prepare_workspace,
+                      public as public_upload)
 from pydantic import ValidationError
 from .db import make_engine, upgrade_to_head, wait_for_database
 from .auth import (
@@ -36,6 +39,8 @@ from .seeders import DevQuickLoginSeeder
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from pipeline.config import Settings, redact
+from pipeline.languages import LANGUAGES
+from pipeline.daily_logging import configure_daily_logging
 from pipeline.paths import CODE_ROOT, PROJECT_ROOT
 from pipeline.retention import prune_workspaces
 from pipeline.workspace import read_json
@@ -48,6 +53,12 @@ class PublicJSONResponse(JSONResponse):
 WEB_HOST = os.environ.get("WEB_HOST", "127.0.0.1")
 WEB_PORT = int(os.environ.get("WEB_PORT", "8000"))
 logger = logging.getLogger(__name__)
+LOG_DIR = CODE_ROOT / "logs"
+
+def configure_api_logging(project_root: Path, log_dir: Path | None = None):
+    logging_settings = Settings.load(Path(project_root) / ".env")
+    configure_daily_logging("api", logging_settings, log_dir or LOG_DIR)
+    logging.getLogger().setLevel(getattr(logging, logging_settings.log_level))
 
 
 def create_app(project_root=None, runner_cmd=None, engine=None, retention_interval_seconds=86400):
@@ -85,6 +96,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
     @asynccontextmanager
     async def lifespan(application):
         try:
+            configure_api_logging(root, LOG_DIR)
             wait_for_database(engine, timeout=30)
             upgrade_to_head(engine)
             store.import_files()
@@ -109,9 +121,11 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
     application.state.retention_thread = retention_thread
     application.state.dev_quicklogin_seeder = DevQuickLoginSeeder()
     application.state.store = JobStore(root, engine)
+    application.state.uploads = UploadStore(root)
     application.state.runner = JobRunner(application.state.store, runner_cmd)
     application.state.options = OptionService(root, fake)
     store, runner, options = application.state.store, application.state.runner, application.state.options
+    upload_store = application.state.uploads
 
     @application.exception_handler(RequestValidationError)
     async def safe_validation(request, error):
@@ -301,11 +315,44 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         except ValueError as error:
             raise RequestValidationError([{"loc":("body","file"),"msg":redact(error),"type":"value_error"}]) from None
 
+    @application.post("/api/scripts/split")
+    def split_creator_script(body: SplitScript, _context: AuthContext = Depends(require_csrf)):
+        settings = options.settings()
+        try:
+            return split_script(body.text, settings, language=body.language, use_ai=not fake)
+        except ValueError as error:
+            raise RequestValidationError([{"loc":("body","text"),"msg":str(error),"type":"value_error"}]) from None
+
+    @application.post("/api/uploads", status_code=201)
+    async def upload_media(request: Request, kind: str = "", filename: str = "",
+                           context: AuthContext = Depends(require_csrf)):
+        try:
+            record = await upload_store.receive(context.workspace_id, kind, filename, request.stream())
+        except UploadError as error:
+            if error.status == 413:
+                raise HTTPException(413, str(error)) from None
+            raise RequestValidationError([{"loc":error.loc,"msg":str(error),"type":"value_error"}]) from None
+        return public_upload(record)
+
+    @application.delete("/api/uploads/{upload_id}", status_code=204)
+    def delete_upload(upload_id: str, context: AuthContext = Depends(require_csrf)):
+        try:
+            deleted = upload_store.delete(context.workspace_id, upload_id)
+        except UploadError as error:
+            raise HTTPException(409, str(error)) from None
+        if not deleted:
+            raise HTTPException(404, "Upload not found")
+        return Response(status_code=204)
+
     @application.post("/api/jobs", status_code=201)
-    def create_job(body: CreateJob, context: AuthContext = Depends(require_csrf)):
+    async def create_job(body: CreateJob, context: AuthContext = Depends(require_csrf)):
         if body.bgm not in {"random", "none"} and body.bgm not in bgm_files(root):
             raise RequestValidationError([{"type":"value_error", "loc":("body","bgm"),
                 "msg":"Choose a music file from the available list", "input":body.bgm}])
+        try:
+            creator_voice, creator_clips = creator_media(upload_store, context.workspace_id, body)
+        except UploadError as error:
+            raise RequestValidationError([{"type":"value_error","loc":error.loc,"msg":str(error)}]) from None
         settings = options.settings()
         stock_mode = body.stock_search_mode or settings.stock_search_mode
         effects_mode = body.effects_mode or settings.effects_mode
@@ -315,12 +362,49 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
                 raise RequestValidationError([{"type":"value_error","loc":("body","stock_search_mode"),
                     "msg":"Intelligent search needs DEEPSEEK_API_KEY and the prepared local embedding model; see setup"}])
         provider = body.tts_provider or settings.tts_provider
+        language = body.language or settings.language
         voiceover_enabled = (
             settings.voiceover_enabled
             if body.voiceover_enabled is None
             else body.voiceover_enabled
         )
+        if creator_voice is not None:
+            # The creator's recording is the narration; no text-to-speech voice is needed.
+            voiceover_enabled = True
         subtitles_enabled = body.subtitles_enabled and voiceover_enabled
+        if provider == "edge":
+            configured = settings.tts_voice
+            voice = body.voice or (
+                configured if configured.split("-", 1)[0].casefold() == language
+                else LANGUAGES[language].edge_default
+            )
+            model_id = None
+        else:
+            voice = body.voice or settings.elevenlabs_voice_id
+            model_id = (settings.elevenlabs_model_id_bn or settings.elevenlabs_model_id
+                        if language == "bn" else settings.elevenlabs_model_id)
+        if voiceover_enabled and not fake and creator_voice is None:
+            catalog = await options.voice_catalog(settings)
+            voice_record = next((item for item in catalog[provider]
+                                 if item["voice_id"] == voice), None)
+            if voice_record is None:
+                raise RequestValidationError([{"type":"value_error","loc":("body","voice"),
+                    "msg":"Choose a voice available for the selected TTS provider"}])
+            supported_languages = voice_record.get("languages")
+            if (supported_languages is not None and "multilingual" not in supported_languages
+                    and language not in supported_languages):
+                raise RequestValidationError([{"type":"value_error","loc":("body","voice"),
+                    "msg":f"The selected voice does not support {language}"}])
+            if provider == "elevenlabs":
+                model_record = next((item for item in catalog["elevenlabs_models"]
+                                     if item["model_id"] == model_id), None)
+                if model_record and (
+                    model_record.get("can_do_text_to_speech") is False
+                    or (model_record.get("languages") is not None
+                        and language not in model_record["languages"])
+                ):
+                    raise RequestValidationError([{"type":"value_error","loc":("body","tts_provider"),
+                        "msg":f"ElevenLabs model {model_id} does not support {language}"}])
         selected_bgm = body.bgm
         available_music = bgm_files(root)
         if selected_bgm == "random" and available_music:
@@ -336,7 +420,9 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             )
             if (value := getattr(body, key)) is not None
         }
-        job = store.create(body.topic, {"duration":body.duration, "format":body.format,
+        topic = body.topic or body.script.title
+        job = store.create(topic, {"duration":body.duration, "format":body.format,
+            **media_options(body, creator_voice, creator_clips),
             "effects_mode":effects_mode, "frame_fit":body.frame_fit or settings.frame_fit,
             "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
             "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
@@ -345,10 +431,15 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             "resolution":body.resolution, "frame_rate":body.frame_rate,
             "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
             **caption_options,
-            "voice":body.voice or (settings.elevenlabs_voice_id if provider=="elevenlabs" else settings.tts_voice),
-            "tts_provider":provider, "elevenlabs_model_id":settings.elevenlabs_model_id,
-            "language":settings.language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},
-            workspace_id=context.workspace_id)
+            "voice":voice,
+            "tts_provider":provider, "elevenlabs_model_id":model_id or settings.elevenlabs_model_id,
+            "language":language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},
+            workspace_id=context.workspace_id,
+            prepare=(lambda workspace: prepare_workspace(upload_store, context.workspace_id, body,
+                                                          creator_voice, creator_clips, workspace))
+                    if body.script is not None else None)
+        for record in ([creator_voice] if creator_voice else []) + [pair[1] for pair in creator_clips]:
+            upload_store.mark_used(context.workspace_id, record["id"], job.id)
         runner.enqueue(job)
         return public(job)
 

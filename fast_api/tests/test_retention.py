@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from pipeline.retention import prune_workspaces
+from pipeline.retention import prune_uploads, prune_workspaces
 from pipeline.workspace import Workspace, read_json, write_json
 
 
@@ -162,3 +162,127 @@ def test_cleanup_stays_inside_temp_and_never_touches_output(tmp_path):
     assert sentinel.read_text(encoding="utf-8") == "outside"
     assert video.read_bytes() == before_video
     assert external_workspace.is_symlink()
+
+
+def _staged_upload(uploads_base, workspace_id, upload_id, age_days, *, used_by_job=None, now=None):
+    folder = uploads_base / workspace_id
+    folder.mkdir(parents=True, exist_ok=True)
+    current = now or datetime.now(timezone.utc)
+    media = folder / f"{upload_id}.mp4"
+    media.write_bytes(b"media")
+    record = {
+        "id": upload_id,
+        "kind": "clip",
+        "filename": "clip.mp4",
+        "size_bytes": media.stat().st_size,
+        "duration": 1.0,
+        "width": 1280,
+        "height": 720,
+        "has_audio": True,
+        "created_at": (current - timedelta(days=age_days)).isoformat(),
+        "used_by_job": used_by_job,
+        "file": media.name,
+    }
+    record_path = folder / f"{upload_id}.json"
+    write_json(record_path, record)
+    return folder, media, record_path
+
+
+def test_old_unused_upload_and_record_are_pruned(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    _, media, record = _staged_upload(uploads, "w1", "a" * 32, 25, now=now)
+    expected = media.stat().st_size + record.stat().st_size
+
+    result = prune_uploads(uploads, 20, now=now)
+
+    assert result.cleaned == ["a" * 32]
+    assert result.bytes_freed == expected
+    assert not media.exists() and not record.exists()
+
+
+def test_upload_used_by_a_job_is_kept_even_when_old(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    _, media, record = _staged_upload(uploads, "w1", "b" * 32, 25, used_by_job="job-1", now=now)
+
+    result = prune_uploads(uploads, 20, now=now)
+
+    assert result.cleaned == [] and result.bytes_freed == 0
+    assert media.is_file() and record.is_file()
+
+
+def test_recent_unused_upload_is_kept(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    _, media, record = _staged_upload(uploads, "w1", "c" * 32, 5, now=now)
+
+    result = prune_uploads(uploads, 20, now=now)
+
+    assert result.cleaned == [] and result.bytes_freed == 0
+    assert media.is_file() and record.is_file()
+
+
+def test_part_files_older_than_one_day_are_pruned(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    folder = uploads / "w1"
+    folder.mkdir(parents=True)
+    old_part = folder / f"{'d' * 32}.part"
+    old_part.write_bytes(b"old part")
+    recent_part = folder / f"{'e' * 32}.part"
+    recent_part.write_bytes(b"new part")
+    old_time = (now - timedelta(days=2)).timestamp()
+    os.utime(old_part, (old_time, old_time))
+
+    result = prune_uploads(uploads, 20, now=now)
+
+    assert not old_part.exists() and recent_part.is_file()
+    assert f"{'d' * 32}.part" in result.cleaned
+    assert result.bytes_freed == len(b"old part")
+
+
+def test_zero_days_disables_upload_cleanup(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    _, media, record = _staged_upload(uploads, "w1", "f" * 32, 40, now=now)
+    part = uploads / "w1" / f"{'1' * 32}.part"
+    part.write_bytes(b"part")
+    old_time = (now - timedelta(days=5)).timestamp()
+    os.utime(part, (old_time, old_time))
+
+    result = prune_uploads(uploads, 0, now=now)
+
+    assert result.cleaned == [] and result.bytes_freed == 0
+    assert media.is_file() and record.is_file() and part.is_file()
+
+
+def test_upload_record_cannot_delete_files_outside_its_folder(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"keep me")
+    folder = uploads / "w1"
+    folder.mkdir(parents=True)
+    upload_id = "2" * 32
+    write_json(folder / f"{upload_id}.json", {
+        "id": upload_id, "kind": "clip", "filename": "clip.mp4", "size_bytes": 7,
+        "duration": 1.0, "width": 1, "height": 1, "has_audio": True,
+        "created_at": (now - timedelta(days=40)).isoformat(),
+        "used_by_job": None, "file": "../outside.mp4",
+    })
+
+    prune_uploads(uploads, 20, now=now)
+
+    assert outside.read_bytes() == b"keep me"
+    assert not (folder / f"{upload_id}.json").exists()
+
+
+def test_missing_uploads_folder_is_harmless(tmp_path):
+    result = prune_uploads(tmp_path / "assets" / "uploads", 20)
+    assert result.cleaned == [] and result.bytes_freed == 0
+
+
+def test_prune_uploads_rejects_invalid_days(tmp_path):
+    with pytest.raises(ValueError, match="TEMP_RETENTION_DAYS"):
+        prune_uploads(tmp_path / "assets" / "uploads", -1)

@@ -66,6 +66,19 @@ test("capture visual baselines",async({page})=>{
     fullPage:true,
   });
 
+  // The creation page now shows that finished video in its sidebar.
+  await page.goto("/");
+  await expect(page.getByLabel("Latest video")).toBeVisible();
+  await page.screenshot({
+    path:"test-results/visual-baseline/new-video-latest.png",
+    fullPage:true,
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/");
+  await expect(page.getByRole("button",{name:"Create video"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+  await page.setViewportSize({width:1440,height:900});
+
   await page.goto("/");
   await page.getByLabel(/What's your video about/).fill("A cancelled visual baseline story");
   await page.getByRole("radio",{name:/10\s*sec/}).check();

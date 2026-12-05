@@ -5,7 +5,7 @@
 - **How render works today.** `render.render_video` reads several inputs: `durations.json`, the clip paths `clips/scene_NN.mp4`, cutaways (`effects.selected_cutaway`), key text (`effects.write_key_text`), the BGM (`select_bgm`, chosen at render time), captions (`prepare_captions`) and settings. After `add-render-quality-checks`, it also reads the fill plan and framing. Nothing records the combined result.
 - **Duplicate checks today.** These live in `broll.source_broll` and `source_scene`, and only compare `(provider, video_id)` through the `used` set within a single run. Cutaways have their own loop in `effects.source_cutaways`.
 - **Licences today.** Only `broll.LICENSE_URLS` exists. The Unsplash download ping already exists (`broll`, `download_location`) but is not tied to any licence record.
-- **Database.** Jobs carry `workspace_id`, which is nullable for imported CLI runs. `job_sources` holds one row per scene, with `ondelete=CASCADE` from `jobs`. Migrations live in `fast_api/app/migrations/versions` (0001, 0002). `add-visual-fallbacks` owns `0003_add_source_kind`; this change follows it with migration 0004.
+- **Database.** Jobs carry `workspace_id`, which is nullable for imported CLI runs. `job_sources` holds one row per scene, with `ondelete=CASCADE` from `jobs`. Migrations live in `fast_api/app/migrations/versions`; `add-visual-fallbacks` owns `0003_add_source_kind`, and `0004_add_ai_source_metadata` is already in use. This change adds `0005_media_usage_and_licences` with `down_revision = "0004_add_ai_source_metadata"`.
 - **Runner.** The runner launches the CLI per job with `VIDEO_MAKER_ROOT`. The CLI never connects to the database, and that must stay true (AGENTS.md Phase 2 rule 4).
 
 ## Goals / Non-Goals
@@ -132,7 +132,7 @@ This is the newest 2,000 `media_usage` rows for that tenant workspace within the
 
 **After success.** The runner inserts one `media_usage` row per main, fill and cutaway clip in the job's `sources.json` that has a signature. It does this in the same transaction as `replace_sources`.
 
-**Migration `0004_media_usage_and_licences`:**
+**Migration `0005_media_usage_and_licences` (`down_revision = "0004_add_ai_source_metadata"`):**
 - `media_usage`
   - `id` PK
   - `workspace_id` FK workspaces (`ondelete=CASCADE`)
@@ -214,10 +214,10 @@ Studio:
 
 ## Migration Plan
 
-- Run Alembic `0004` after `add-visual-fallbacks` migration `0003_add_source_kind`. Existing rows get `NULL` licence columns, and `media_usage` starts empty.
+- Run Alembic `0005_media_usage_and_licences` after `0004_add_ai_source_metadata` (which follows `0003_add_source_kind`). Existing rows get `NULL` licence columns, and `media_usage` starts empty.
 - Old jobs return sources without licence fields. Their credits route returns 404 until they are re-rendered.
 - The first resume of a legacy run builds a manifest and renders once.
-- Rollback: downgrade `0004`, then `0003_add_source_kind` only if rolling back visual fallbacks too. Older code ignores `timeline.json`, `history.json` and `*.credits.txt`.
+- Rollback: downgrade `0005_media_usage_and_licences`, then `0004_add_ai_source_metadata` and `0003_add_source_kind` only if rolling back those changes too. Older code ignores `timeline.json`, `history.json` and `*.credits.txt`.
 
 ## Open Questions
 

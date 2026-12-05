@@ -1,5 +1,15 @@
 # Pipeline CLI: voiceover and music modes
 
+## Operational logs
+
+The FastAPI service and pipeline write UTF-8 daily logs to fast_api/logs/, separately as
+api-YYYY-MM-DD.log and pipeline-YYYY-MM-DD.log. Console logging remains enabled. The defaults
+are LOG_LEVEL=INFO and LOG_RETENTION_DAYS=14; supported levels are DEBUG, INFO, WARNING,
+ERROR and CRITICAL, and retention accepts 1–3650 days. Expired files for the matching role are
+removed at startup and daily rollover. If file logging is unavailable, work continues through the
+console channel and a safe warning is recorded. Check that fast_api/logs/ is writable when daily
+files do not appear. Configured provider and database secrets are redacted from both channels.
+
 Run the CLI from the repository root so paths such as `assets/bgm/` resolve correctly.
 Voiceover is enabled by default. When voiceover is disabled, subtitles are also disabled;
 the pipeline skips speech synthesis and transcription and generates scene timings from the
@@ -7,10 +17,58 @@ requested duration.
 
 ## Language, voices and fonts
 
-Bangla (`bn`) is the default language; pass `--language en` (or set `LANGUAGE=en`) for English.
-`TTS_VOICE` is only the default for the language its locale belongs to, so a configured English
-voice does not make a Bangla job fail: the job uses `bn-BD-NabanitaNeural` instead. An explicitly
-requested voice in the wrong language still fails preflight before any synthesis.
+Bangla (`bn`) is the default language. Choose Bangla or English on the New video form; API jobs
+accept `language: "bn"` or `language: "en"`. Existing CLI and `.env` values `Bangla`, `Bengali`,
+`বাংলা` and `English` remain accepted. A CLI run can select English with `--language en`, and an
+installation can set `LANGUAGE=en` as its default. Each saved job keeps its chosen language when it
+is resumed.
+
+The form filters voices to the selected language. Edge voices are matched from their locale, and the
+Bangla default is `bn-BD-NabanitaNeural`; English defaults to `en-US-AriaNeural`. `TTS_VOICE` only
+sets the default for the language in its locale. An explicitly requested Edge voice in the wrong
+language is rejected before synthesis.
+
+When ElevenLabs is selected, the studio reads the account's voice list and `GET /v1/models`; this
+metadata is cached for 24 hours by API-key hash. A model known not to support the selected language
+is rejected before the job is queued. Set `ELEVENLABS_MODEL_ID_BN` to use a separate Bangla model;
+otherwise Bangla uses `ELEVENLABS_MODEL_ID`. Select a model whose account model metadata includes
+the target language. In particular, Eleven Multilingual v2 does not accept `language_code`; see the
+[ElevenLabs model list](https://elevenlabs.io/docs/api-reference/models/list) and
+[Create speech reference](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) for the
+current model fields and enforcement behavior. If provider metadata is missing, language support is
+treated as unknown rather than unsupported.
+
+For Bangla, numeric text is expanded for speech without changing the saved script. After
+voiceover, Whisper checks the first 30 seconds for the expected language. It warns and continues if
+Whisper is unavailable; set `VERIFY_TTS_LANGUAGE=false` to turn this check off.
+
+## Local TTS fallbacks
+
+The selected `TTS_PROVIDER` remains the primary voice engine. If it fails, `TTS_FALLBACK_PROVIDERS`
+tries installed local engines in order (default: `coqui,piper`). Optional fallbacks do not block
+video creation when they are not installed. Check `/api/options` or the studio voiceover hint for
+their current readiness.
+
+For Piper, install its optional runtime once from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r fast_api\requirements-tts-piper.txt
+```
+
+When Piper is the first compatible fallback for a Bengali job, it downloads the fixed
+`bn_BD-google-medium` voice from Piper's official voice catalog on first use (about 77 MB), then
+reuses the cache under `~/.cache/video_maker/piper`. Set `PIPER_DATA_DIR` to choose another cache
+directory, or `PIPER_AUTO_DOWNLOAD=false` to require a manually downloaded voice. The download has
+a 5-minute default timeout (`PIPER_DOWNLOAD_TIMEOUT_SECONDS`) and does not send narration text.
+Piper's Python package is GPL-3.0-or-later, and each voice has its own model card/license; review
+both before distributing an installation or generated material.
+
+Coqui remains a separately installed option because it needs PyTorch and a compatible local model.
+Install PyTorch for the machine first, then `fast_api/requirements-tts-coqui.txt`. Configure
+`COQUI_TTS_MODEL_PATH`, `COQUI_TTS_CONFIG_PATH`, and `COQUI_TTS_LANGUAGE`; Coqui will only be tried
+when the declared language matches the job. The standard XTTS-v2 model does not list Bengali, so a
+Bengali Coqui fallback requires a separate compatible Bengali model. No Coqui model is downloaded
+automatically.
 
 Narrated Bangla videos need a font with Bengali glyphs. The repository ships Noto Sans Bengali
 (regular and bold, SIL Open Font License, see `assets/fonts/OFL.txt`) under `assets/fonts/`;
@@ -111,9 +169,11 @@ choose `image` or `video` in the studio's “Unmatched scene visuals” control.
 search still runs first; Replicate is called only when those tiers have no unused match. Defaults
 are `black-forest-labs/flux-schnell` for images and `google/veo-3.1-fast` for silent video; override
 them with `REPLICATE_IMAGE_MODEL` and `REPLICATE_VIDEO_MODEL`. `VISUAL_GENERATION_MODE=off` keeps
-CLI jobs stock-only by default. At most `AI_MAX_SCENES=3` scenes are generated per job (set 0 to
-disable generation). Replicate usage may incur provider charges. Outputs are copied into the local
-job workspace immediately, and generation failures use the normal text-card fallback.
+CLI jobs stock-only by default. Each job makes at most `AI_MAX_SCENES=3` generation attempts, and
+failed attempts count too, because a failed prediction can still be billed (set 0 to disable
+generation). A prediction that runs longer than `REPLICATE_TIMEOUT_SECONDS=900` is abandoned.
+Replicate usage may incur provider charges. Outputs are copied into the local job workspace
+immediately, and generation failures use the normal text-card fallback.
 
 ## Intelligent stock video search
 

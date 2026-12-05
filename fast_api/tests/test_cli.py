@@ -143,6 +143,34 @@ def test_preflight_accepts_unsplash_as_the_only_stock_provider(monkeypatch):
     cli.preflight(Settings(deepseek_api_key="fake", unsplash_access_key="unsplash-test-access"))
 
 
+def test_preflight_allows_missing_primary_key_when_local_fallback_is_ready(monkeypatch):
+    from pipeline import local_tts
+
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    monkeypatch.setattr(cli, "has_subtitles_filter", lambda: True)
+    monkeypatch.setattr(cli, "has_bengali_glyph", lambda *_: True)
+    monkeypatch.setattr(local_tts, "_module_available", lambda name: name == "piper")
+    settings = Settings(
+        deepseek_api_key="fake", pexels_api_key="fake", tts_provider="elevenlabs",
+        tts_fallback_providers=("piper",), language="bn",
+    )
+    cli.preflight(settings)
+
+
+def test_fallback_configuration_is_part_of_narration_inputs():
+    primary_only = narration_options(Settings(tts_fallback_providers=()))
+    with_piper = narration_options(Settings(tts_fallback_providers=("piper",)))
+    assert primary_only["fallback_providers"] == []
+    assert with_piper["fallback_providers"] == ["piper"]
+    assert primary_only != with_piper
+
+
+def test_default_fallback_chain_preserves_legacy_narration_fingerprint_shape():
+    options = narration_options(Settings())
+    assert set(options) == {"provider", "voice", "model", "rate", "pitch", "language", "scene_gap"}
+
+
 def ready_workspace(root):
     ws = Workspace.create(root / "assets/temp", "topic")
     write_json(ws.script, {"title":"Test", "scenes":[{"narration":"One", "visual_keyword":"ocean"}]})

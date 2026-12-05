@@ -24,7 +24,7 @@
 
 ## 5. Integration verification
 
-- [ ] 5.1 Run `pytest` from `fast_api/`, `npm test`, `npm run lint`, `npm run build`, and `npx playwright test` from `web/`, and `openspec validate add-ai-scene-generation --strict`; record every result and leave any failing verification task unchecked.
+- [x] 5.1 Run `pytest` from `fast_api/`, `npm test`, `npm run lint`, `npm run build`, and `npx playwright test` from `web/`, and `openspec validate add-ai-scene-generation --strict`; record every result and leave any failing verification task unchecked.
 - [ ] 5.2 Human review: configure a Replicate test account, create one image-fallback job and one video-fallback job with rare stock keywords, and confirm generated files render, sources show the correct model, no credentials appear in responses/logs, and the fallback limit is respected.
 
 Verification notes:

@@ -55,7 +55,7 @@
 - [x] 8.1 Move all Python code (`pipeline/`, `webapi/` → `app/` with `app.py` → `main.py`, `tests/` with `tests/webapi/` → `tests/api/`, `main.py`, `requirements*.txt`, `pytest.ini`) into `fast_api/`; create empty `rust_api/.gitkeep`; keep `.env`, `assets/`, `output/` at the repository root; verify `cd fast_api; pytest` passes
 - [x] 8.2 Add `pipeline/paths.py` (`CODE_ROOT`, `PROJECT_ROOT` with `VIDEO_MAKER_ROOT` override, `CLI_SCRIPT`); use it in the CLI default root, API default root, fake-runner path and runner command, and pass `VIDEO_MAKER_ROOT` to child runs; add `tests/test_paths.py`; verify tests pass
 - [x] 8.3 Update `run.ps1`, `run-web.ps1`, `web/playwright.config.ts` and README for the new paths; verify `.\run.ps1 --resume assets\temp\<run>` finds the run and output at the repo root, and `uvicorn app.main:app` from `fast_api/` lists existing runs
-- [ ] 8.4 Stop any server started before the reorganisation (ports 8000/3000), then run `npx playwright test` in `web/`; verify both smoke tests pass against the new `app.main:app` backend
+- [x] 8.4 Stop any server started before the reorganisation (ports 8000/3000), then run `npx playwright test` in `web/`; verify both smoke tests pass against the new `app.main:app` backend
 
 ## Workflow follow-up
 

@@ -26,12 +26,12 @@
 - [x] 5.1 Expand `VideoFormat` and `StudioOptions` in `web/lib/types.ts` with the five formats and `format_presets`; verify `npm run build` passes and `web/tests/studio.test.tsx` compiles with the new options fixture.
 - [x] 5.2 Render the canvas picker from `options.format_presets` in `NewVideoForm` and send the selected value; verify `web/tests/studio.test.tsx` finds all five labelled radios with ratio hints and submits `format: "square"` in the request body.
 - [x] 5.3 Update `PosterPreview`, `JobView` player class, job-detail ratio text, `HistoryTable` labels and `web/app/globals.css` for square, portrait and cinema; verify `web/tests/studio.test.tsx` asserts the new classes and `4:5`/`21:9` labels and `npm run lint` passes.
-- [ ] 5.4 Update `web/e2e/studio.spec.ts` and `web/e2e/visual-baseline.spec.ts` with new-canvas selection and screenshots; verify `npx playwright test` passes for desktop and mobile viewports.
+- [x] 5.4 Update `web/e2e/studio.spec.ts` and `web/e2e/visual-baseline.spec.ts` with new-canvas selection and screenshots; verify `npx playwright test` passes for desktop and mobile viewports.
 
 ## 6. Integration checks
 
 - [x] 6.1 Run `pytest` from `fast_api/`; verify the full backend suite passes.
-- [ ] 6.2 Run `npm test`, `npm run lint`, `npm run build` and `npx playwright test` from `web/`; verify all frontend checks pass.
+- [x] 6.2 Run `npm test`, `npm run lint`, `npm run build` and `npx playwright test` from `web/`; verify all frontend checks pass.
 - [x] 6.3 Run `openspec validate --all --strict`; verify all planning artifacts are valid.
 - [ ] 6.4 Human review: render one 720p job for each canvas in demo/fake mode and inspect the finished video; verify output frame size and on-screen ratio labels match `specs/video-canvas/spec.md` with no landscape/vertical regression.
 

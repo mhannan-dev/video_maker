@@ -19,9 +19,11 @@ from .config import (
     Settings,
     redact,
 )
+from .daily_logging import configure_daily_logging
 from .media import ffmpeg_available, ffprobe_available, has_subtitles_filter
 from .paths import PROJECT_ROOT
 from .render import render_fingerprint, render_video
+from .stock_search import broll_settings
 from .retention import prune_workspaces
 from .script_gen import generate_script
 from .subtitles import transcribe
@@ -131,13 +133,17 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         return not (
             resume
             and workspace is not None
-            and workspace.done(step, output_dir, render_options=render_fingerprint(settings))
+            and workspace.done(step, output_dir, render_options=render_fingerprint(settings),
+                                broll_options=broll_settings(settings))
         )
     if needed("script") and not settings.deepseek_api_key:
         problems.append("DEEPSEEK_API_KEY is required")
     has_stock_provider = bool(settings.pexels_api_key or settings.pixabay_api_key or settings.unsplash_access_key)
     generation_available = (settings.visual_generation_mode != "off" and bool(settings.replicate_api_token))
-    if (needed("broll") and not has_stock_provider and not settings.fallback_cards and not generation_available):
+    from .custom_media import creator_status
+    clips_cover_script, recorded_voice = creator_status(workspace)
+    if (needed("broll") and not has_stock_provider and not settings.fallback_cards and not generation_available
+            and not clips_cover_script):
         problems.append("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
     if needed("broll") and settings.stock_search_mode == "intelligent" and has_stock_provider:
         from .stock_embeddings import embedding_ready
@@ -146,14 +152,19 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         if not embedding_ready(PROJECT_ROOT):
             problems.append("Intelligent search needs local embeddings: install fast_api/requirements-search.txt "
                             "and run python -m pipeline.stock_embeddings --prepare from fast_api/")
+    from .local_tts import fallback_status
+    local_tts_available = any(item["ready"] for item in fallback_status(settings))
     if (
         settings.voiceover_enabled
+        and not recorded_voice
         and needed("voiceover")
         and settings.tts_provider == "elevenlabs"
         and not settings.elevenlabs_api_key
+        and not local_tts_available
     ):
         problems.append("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
-    if settings.voiceover_enabled and needed("voiceover") and settings.tts_provider == "edge":
+    if (settings.voiceover_enabled and not recorded_voice and needed("voiceover")
+            and settings.tts_provider == "edge" and not local_tts_available):
         language = resolve(settings.language)
         voice_locale = settings.tts_voice.split("-", 1)[0].casefold()
         if voice_locale != language.code:
@@ -221,7 +232,8 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
                 logger.info("Skipping completed step subtitles (disabled by job options)")
                 continue
             if resume and workspace.done(
-                step, output_dir, render_options=render_options
+                step, output_dir, render_options=render_options,
+                broll_options=broll_settings(settings),
             ):
                 logger.info("Skipping completed step %s", step)
                 continue
@@ -270,6 +282,8 @@ def main(argv=None, project_root=None):
     workspace = None
     try:
         settings = Settings.load(root / ".env", settings_overrides(args))
+        configure_daily_logging("pipeline", settings)
+        root_logger.setLevel(getattr(logging, settings.log_level))
         resume_path = args.resume.resolve() if args.resume else None
         try:
             prune_workspaces(

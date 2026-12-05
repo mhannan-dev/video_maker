@@ -17,13 +17,37 @@ class QuickLogin(BaseModel):
     account: str | None = Field(default=None, min_length=1, max_length=40)
 
 
+UPLOAD_ID_PATTERN = r"^[0-9a-f]{32}$"
+
+
+class ScriptScene(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    narration: str = Field(min_length=1, max_length=2000)
+    visual_keyword: str = Field(min_length=1, max_length=60)
+
+
+class CreatorScript(BaseModel):
+    """A creator's own script: the narration is used exactly as given."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+    scenes: list[ScriptScene] = Field(min_length=1, max_length=40)
+
+
+class SceneClip(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scene: StrictInt = Field(ge=1, le=40)
+    upload_id: str = Field(pattern=UPLOAD_ID_PATTERN)
+    keep_audio: StrictBool = False
+
+
 class CreateJob(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
     duration: float = Field(default=15, ge=5, le=300)
-    topic: str = Field(min_length=1, max_length=MAX_TOPIC_LENGTH)
+    topic: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_LENGTH)
     format: Literal["landscape", "vertical", "square", "portrait", "cinema"] = "landscape"
     resolution: Literal["720p", "1080p", "1440p"] = "720p"
     frame_rate: Literal[24, 25, 30, 60] = 30
+    language: Literal["bn", "en"] | None = None
     voice: str | None = Field(default=None, min_length=1, max_length=100)
     voiceover_enabled: StrictBool | None = None
     subtitles_enabled: StrictBool = False
@@ -40,13 +64,16 @@ class CreateJob(BaseModel):
     visual_generation_mode: Literal["off", "image", "video"] | None = None
     effects_mode: Literal["off", "subtle"] | None = None
     frame_fit: Literal["auto", "crop", "blur"] | None = None
+    script: "CreatorScript | None" = None
+    voice_upload_id: str | None = Field(default=None, pattern=UPLOAD_ID_PATTERN)
+    scene_clips: list["SceneClip"] = Field(default_factory=list, max_length=40)
 
     @field_validator("topic")
     @classmethod
     def topic_fits_duration(cls, value, info):
         duration = info.data.get("duration", 15)
         limit = topic_limit(duration)
-        if len(value) > limit:
+        if value is not None and len(value) > limit:
             raise ValueError(f"Keep the topic within {limit} characters for a {duration:g}-second video")
         return value
 
@@ -56,3 +83,21 @@ class CreateJob(BaseModel):
         if any(character in value for character in ("/", "\\", ":")) or value in {".", ".."}:
             raise ValueError("Choose random, none, or a listed music file name")
         return value
+
+
+class SplitScript(BaseModel):
+    """A creator script to split into scenes; the narration is never rewritten."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    text: str = Field(min_length=1, max_length=8000)
+    language: Literal["bn", "en"] | None = None
+    duration: float | None = Field(default=None, ge=5, le=900)
+
+    @field_validator("text")
+    @classmethod
+    def not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Write or paste your script")
+        return value
+
+
+CreateJob.model_rebuild()

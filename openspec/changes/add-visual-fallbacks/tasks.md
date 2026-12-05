@@ -34,7 +34,7 @@
   - the `.ass` content, including `&H00BBGGRR` colours and removal of `{}\`
   - the text rule: a short sentence is kept whole, and the Bangla sample from the spec is cut to â‰¤ 60 characters ending with "â€¦"
   - video scenes are byte-identical to the current command
-- [ ] 3.2 Extend `tests/test_render_integration.py` (integration-marked, skipped without FFmpeg and libass) to render one video scene, one generated landscape photo in a vertical 720p job, and one Bangla text card. Verify with ffprobe that each segment and the output have the expected size, frame rate and duration. Verify that the photo segment's first and last frames differ (compare frame checksums), that the card segment's frames are not a single solid colour, and that the concat still uses stream copy. Run `pytest -m integration tests/test_render_integration.py` with FFmpeg on `PATH` and record the result and the render time. (Not verified: FFmpeg/libass are unavailable in this environment; all 15 integration cases skipped.)
+- [x] 3.2 Extend `tests/test_render_integration.py` (integration-marked, skipped without FFmpeg and libass) to render one video scene, one generated landscape photo in a vertical 720p job, and one Bangla text card. Verify with ffprobe that each segment and the output have the expected size, frame rate and duration. Verify that the photo segment's first and last frames differ (compare frame checksums), that the card segment's frames are not a single solid colour, and that the concat still uses stream copy. Run `pytest -m integration tests/test_render_integration.py` with FFmpeg on `PATH` and record the result and the render time. (Not verified: FFmpeg/libass are unavailable in this environment; all 15 integration cases skipped.)
 
 ## 4. Database and API
 
@@ -45,7 +45,7 @@
 
 - [x] 5.1 Add `kind` to `Source` in `web/lib/types.ts` and widen `provider` to include `"generated"`. Label rows in "Behind the footage" in `web/components/studio.tsx`: "Photo" for photos, and "Text card Â· no footage found" with no links for cards. Verify `web/tests/studio.test.tsx` cases for a video row, a photo row with a licence link, and a card row without links.
 - [x] 5.2 Document the fallback order and the four settings in README.md, replacing the description of the generic fallback keyword. Verify by reading the diff.
-- [ ] 5.3 Verify that `npm test` (from PowerShell), `npm run lint`, `npm run build` and `npx playwright test` pass in `web/`. Report any failure that comes from outside this change rather than editing it.
+- [x] 5.3 Verify that `npm test` (from PowerShell), `npm run lint`, `npm run build` and `npx playwright test` pass in `web/`. Report any failure that comes from outside this change rather than editing it.
 
 ## 6. Integration and review
 

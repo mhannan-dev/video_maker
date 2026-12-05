@@ -168,9 +168,9 @@ def test_mode_change_invalidates_broll_and_settings_are_explicit(tmp_path):
     write_json(ws.sources,[{"scene_index":1,"file":"clips/scene_01.mp4"}]); ws.clip(1).touch()
     before = Settings()
     write_json(ws.path("broll_inputs.json"),search.broll_inputs(script,before))
-    assert ws.done("broll",tmp_path,render_fingerprint(before))
+    assert ws.done("broll",tmp_path,render_fingerprint(before),search.broll_settings(before))
     after = replace(before,stock_search_mode="intelligent")
-    assert not ws.done("broll",tmp_path,render_fingerprint(after))
+    assert not ws.done("broll",tmp_path,render_fingerprint(after),search.broll_settings(after))
     args = cli.parser().parse_args(["topic","--stock-search-mode","intelligent","--stock-max-candidates","12"])
     saved = Settings.load(None,cli.settings_overrides(args),{"STOCK_SEARCH_MODE":"standard"})
     assert saved.stock_search_mode == "intelligent" and saved.stock_max_candidates == 12

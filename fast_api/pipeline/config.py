@@ -6,6 +6,7 @@ from dataclasses import dataclass, fields
 import logging
 import os
 import re
+import traceback
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -17,7 +18,8 @@ _secrets: set[str] = set()
 
 _INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days",
                "stock_max_queries", "stock_max_candidates", "stock_min_short_side",
-               "replicate_timeout_seconds", "ai_max_scenes"}
+               "replicate_timeout_seconds", "ai_max_scenes", "piper_download_timeout_seconds",
+               "log_retention_days"}
 _FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap"}
 _SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key",
                   "unsplash_access_key", "unsplash_secret_key", "elevenlabs_api_key",
@@ -90,11 +92,30 @@ def redact(value: Any, extra_secrets: Iterable[str] = ()) -> str:
 class SecretFilter(logging.Filter):
     """Logging filter that redacts configured secrets from log records."""
 
+    @staticmethod
+    def _redact_argument(value):
+        if isinstance(value, str):
+            return redact(value)
+        if isinstance(value, tuple):
+            return tuple(SecretFilter._redact_argument(item) for item in value)
+        if isinstance(value, list):
+            return [SecretFilter._redact_argument(item) for item in value]
+        if isinstance(value, dict):
+            return {key: SecretFilter._redact_argument(item) for key, item in value.items()}
+        return value
+
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            rendered = record.getMessage()
-            record.msg = redact(rendered)
-            record.args = ()
+            if isinstance(record.msg, str):
+                record.msg = redact(record.msg)
+            record.args = self._redact_argument(record.args)
+            if record.exc_info:
+                record.exc_text = redact(
+                    "".join(traceback.format_exception(*record.exc_info))
+                )
+                record.exc_info = None
+            elif record.exc_text:
+                record.exc_text = redact(record.exc_text)
         except Exception:
             record.msg = redact(record.msg)
         return True
@@ -111,6 +132,7 @@ def _coerce_value(field_name: str, raw: Any) -> Any:
         "verify_tts_language",
         "fallback_photos",
         "fallback_cards",
+        "piper_auto_download",
     }:
         if isinstance(raw, bool):
             return raw
@@ -144,6 +166,11 @@ def _coerce_value(field_name: str, raw: Any) -> Any:
         except ValueError as exc:
             raise ValueError(f"{field_name.upper()} must be an integer, got {raw!r}") from exc
 
+    if field_name == "tts_fallback_providers":
+        if isinstance(raw, (tuple, list)):
+            return tuple(str(value).strip().lower() for value in raw if str(value).strip())
+        return tuple(value.strip().lower() for value in str(raw).split(",") if value.strip())
+
     if field_name in _FLOAT_FIELDS:
         if isinstance(raw, bool):
             raise ValueError(f"{field_name.upper()} must be a number")
@@ -171,6 +198,13 @@ class Settings:
     unsplash_access_key: str = ""
     unsplash_secret_key: str = ""
     elevenlabs_api_key: str = ""
+    coqui_tts_model_path: str = ""
+    coqui_tts_config_path: str = ""
+    coqui_tts_language: str = ""
+    coqui_tts_speaker: str = ""
+    piper_data_dir: str = ""
+    piper_auto_download: bool = True
+    piper_download_timeout_seconds: int = 300
     replicate_api_token: str = ""
     replicate_image_model: str = "black-forest-labs/flux-schnell"
     replicate_video_model: str = "google/veo-3.1-fast"
@@ -179,6 +213,7 @@ class Settings:
     ai_max_scenes: int = 3
     deepseek_model: str = "deepseek-chat"
     tts_provider: str = "edge"
+    tts_fallback_providers: tuple[str, ...] = ("coqui", "piper")
     tts_voice: str = ""
     tts_rate: str = "+0%"
     tts_pitch: str = "+0Hz"
@@ -223,8 +258,16 @@ class Settings:
     voiceover_enabled: bool = True
     verify_tts_language: bool = True
     temp_retention_days: int = 20
+    log_level: str = "INFO"
+    log_retention_days: int = 14
 
     def __post_init__(self) -> None:
+        normalized_log_level = self.log_level.strip().upper()
+        if normalized_log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL")
+        object.__setattr__(self, "log_level", normalized_log_level)
+        if isinstance(self.log_retention_days, bool) or not 1 <= self.log_retention_days <= 3650:
+            raise ValueError("LOG_RETENTION_DAYS must be an integer between 1 and 3650")
         language = resolve(self.language)
         object.__setattr__(self, "language", language.code)
         # An explicit voice is kept even when it belongs to another language, so
@@ -265,6 +308,15 @@ class Settings:
             raise ValueError(
                 f"TTS_PROVIDER must be 'edge' or 'elevenlabs', got {self.tts_provider!r}"
             )
+        raw_fallbacks = self.tts_fallback_providers
+        if isinstance(raw_fallbacks, str):
+            raw_fallbacks = raw_fallbacks.split(",")
+        fallbacks = tuple(str(value).strip().lower() for value in raw_fallbacks if str(value).strip())
+        if len(fallbacks) != len(set(fallbacks)) or any(value not in {"coqui", "piper"} for value in fallbacks):
+            raise ValueError("TTS_FALLBACK_PROVIDERS must be a comma-separated list of coqui and/or piper")
+        object.__setattr__(self, "tts_fallback_providers", fallbacks)
+        if not 30 <= self.piper_download_timeout_seconds <= 1800:
+            raise ValueError("PIPER_DOWNLOAD_TIMEOUT_SECONDS must be between 30 and 1800")
         if self.video_format not in CANVAS_FORMATS:
             choices = "', '".join(CANVAS_FORMATS)
             raise ValueError(

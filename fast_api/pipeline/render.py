@@ -315,28 +315,22 @@ def mix_command(video, voiceover, bgm, destination, duration, settings, subtitle
 
 
 def render_fingerprint(settings):
-    from .stock_search import search_options
+    from .stock_search import broll_settings
+    broll = broll_settings(settings)
     return {
         **({"effects_mode": "subtle", "effects_version": 1, "effects_font": settings.subtitle_font}
            if settings.effects_mode == "subtle" else {}),
         # Omitted for crop so renders made before framing options still match.
         **({"frame_fit": settings.frame_fit, "fill_version": 1} if settings.frame_fit != "crop" else {}),
-        "stock_search":search_options(settings),
+        # Same values and shape as before the shared definition, so finished renders still match.
+        "stock_search":broll["search"],
         "visual_fallbacks":{
-            "photos":settings.fallback_photos,
-            "cards":settings.fallback_cards,
-            "keyword":settings.fallback_keyword if not settings.fallback_cards else None,
+            **broll["visual_fallbacks"],
             "card_background":settings.card_background,
             "card_text_color":settings.card_text_color,
-            "providers":{"pexels":bool(settings.pexels_api_key),
-                         "pixabay":bool(settings.pixabay_api_key),
-                         "unsplash":bool(settings.unsplash_access_key)},
+            "providers":broll["providers"],
         },
-        "ai_generation":{"mode":settings.visual_generation_mode,
-                         "configured":bool(settings.replicate_api_token),
-                         "image_model":settings.replicate_image_model,
-                         "video_model":settings.replicate_video_model,
-                         "max_scenes":settings.ai_max_scenes},
+        "ai_generation":broll["ai_generation"],
         "voiceover_enabled": settings.voiceover_enabled,
         "narration": narration_options(settings) if settings.voiceover_enabled else None,
         "captions": caption_options(settings) if settings.subtitles_enabled else None,

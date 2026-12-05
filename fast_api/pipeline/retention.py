@@ -13,6 +13,9 @@ from .workspace import Workspace, read_json, write_json
 logger = logging.getLogger(__name__)
 _RUN_NAME = re.compile(r"\d{8}-\d{6}_[a-z0-9-]+(?:_\d+)?")
 _INTERMEDIATE_DIRS = ("clips", "audio", "render", "search")
+_UPLOAD_RECORD = re.compile(r"([0-9a-f]{32})\.json")
+_UPLOAD_PART = re.compile(r"([0-9a-f]{32})\.part")
+_PART_MAX_AGE_SECONDS = 24 * 60 * 60
 
 
 @dataclass
@@ -176,4 +179,140 @@ def prune_workspaces(
         )
     else:
         logger.debug("No temporary workspaces needed pruning")
+    return result
+
+
+def _parse_created_at(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return _as_utc(parsed)
+
+
+def _upload_file(folder: Path, name: object) -> Path | None:
+    """The record's media file, only when it stays inside its upload folder."""
+    if not isinstance(name, str) or Path(name).name != name:
+        return None
+    path = (folder / name).resolve()
+    if path.parent != folder or path.is_symlink() or not path.is_file():
+        return None
+    return path
+
+
+def _prune_upload_folder(
+    result: PruneResult,
+    folder: Path,
+    cutoff: float,
+    part_cutoff: float,
+) -> None:
+    try:
+        entries = list(folder.iterdir())
+    except OSError as error:
+        _record_error(result, folder.name, str(error))
+        return
+
+    for entry in entries:
+        match = _UPLOAD_RECORD.fullmatch(entry.name)
+        if match is None or entry.is_symlink() or not entry.is_file():
+            continue
+        upload_id = match.group(1)
+        try:
+            record = read_json(entry)
+        except (OSError, ValueError) as error:
+            _record_error(result, folder.name, f"could not read {entry.name}: {error}")
+            continue
+        if not isinstance(record, dict) or record.get("id") != upload_id:
+            continue
+        if record.get("used_by_job"):
+            continue
+        created = _parse_created_at(record.get("created_at"))
+        if created is None or created.timestamp() >= cutoff:
+            continue
+
+        media = _upload_file(folder, record.get("file"))
+        freed = 0
+        if media is not None:
+            try:
+                freed = media.lstat().st_size
+                media.unlink(missing_ok=True)
+            except OSError as error:
+                _record_error(result, folder.name, f"could not remove {media.name}: {error}")
+                continue
+        try:
+            freed += entry.lstat().st_size
+            entry.unlink(missing_ok=True)
+        except OSError as error:
+            _record_error(result, folder.name, f"could not remove {entry.name}: {error}")
+            continue
+        result.bytes_freed += freed
+        result.cleaned.append(upload_id)
+
+    for entry in entries:
+        match = _UPLOAD_PART.fullmatch(entry.name)
+        if match is None or entry.is_symlink() or not entry.is_file():
+            continue
+        try:
+            if entry.stat().st_mtime >= part_cutoff:
+                continue
+            size = entry.lstat().st_size
+            entry.unlink(missing_ok=True)
+        except OSError as error:
+            _record_error(result, folder.name, f"could not remove {entry.name}: {error}")
+            continue
+        result.bytes_freed += size
+        result.cleaned.append(f"{match.group(1)}.part")
+
+
+def prune_uploads(
+    uploads_base: Path | str,
+    days: int,
+    now: datetime | None = None,
+) -> PruneResult:
+    """Delete staged uploads no job used, plus `.part` files older than one day."""
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+        raise ValueError("TEMP_RETENTION_DAYS must be a non-negative integer")
+    result = PruneResult()
+    if days == 0:
+        logger.debug("Staged upload cleanup is disabled")
+        return result
+
+    base = Path(uploads_base).resolve()
+    if not base.is_dir():
+        logger.debug("No staged uploads found")
+        return result
+    current_time = _as_utc(now)
+    cutoff = current_time.timestamp() - days * 24 * 60 * 60
+    part_cutoff = current_time.timestamp() - _PART_MAX_AGE_SECONDS
+
+    try:
+        folders = list(base.iterdir())
+    except OSError as error:
+        _record_error(result, str(base), str(error))
+        return result
+
+    for folder in folders:
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            folder_root = folder.resolve()
+            if folder_root.parent != base:
+                continue
+            _prune_upload_folder(result, folder_root, cutoff, part_cutoff)
+        except (OSError, ValueError) as error:
+            _record_error(result, folder.name, str(error))
+
+    if result.cleaned:
+        logger.info(
+            "Pruned %d staged uploads; freed %.2f MB",
+            len(result.cleaned),
+            result.bytes_freed / (1024 * 1024),
+        )
+    else:
+        logger.debug("No staged uploads needed pruning")
     return result

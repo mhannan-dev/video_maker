@@ -81,7 +81,7 @@ Folders touched: `fast_api/` and `web/` only.
 
 **API (`fast_api/app/`)**
 - `runner.py`: writes a workspace history file before launch; stores signatures after success.
-- `db.py` + Alembic migration `0004` (after visual fallbacks' `0003_add_source_kind`): new `media_usage` table; licence columns on `job_sources`.
+- `db.py` + Alembic migration `0005_media_usage_and_licences` (down-revision `0004_add_ai_source_metadata`, after visual fallbacks' `0003_add_source_kind`): new `media_usage` table; licence columns on `job_sources`.
 - `main.py`: `GET /api/jobs/{job_id}/credits`; licence fields in `/sources`.
 
 **Web (`web/`)**

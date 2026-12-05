@@ -10,6 +10,7 @@ test.beforeEach(async({page})=>{
 
 test("create a video, finish all steps, play and download through the range proxy",async({page})=>{
   await page.goto("/");
+  await expect(page.getByLabel("Video language")).toHaveValue("bn");
   await expect(page).toHaveURL(/\/new\/video$/);
   await expect(page.getByRole("button",{name:"Create video"})).toBeVisible();
   await page.screenshot({path:"test-results/studio-desktop.png",fullPage:true});
@@ -29,6 +30,7 @@ test("create a video, finish all steps, play and download through the range prox
   expect(saved.options.stock_search_mode).toBe("standard");
   await expect(page).toHaveURL(/\/jobs\/\d{8}-\d{6}_/);
   await expect(page.getByText(/· 25 fps ·/)).toBeVisible();
+  await expect(page.getByText(/· Bangla ·/)).toBeVisible();
   await expect(page.getByText(/Subtle effects/)).toBeVisible();
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
   // The fake pipeline writes a sample quality report with one warning.
@@ -54,6 +56,36 @@ test("create a video, finish all steps, play and download through the range prox
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
   await expect(page.getByRole("link",{name:/View clip/})).toHaveAttribute("rel","noopener");
   await page.screenshot({path:"test-results/studio-video.png",fullPage:true});
+});
+
+test("the newest finished video plays and downloads from the creation sidebar",async({page})=>{
+  await page.goto("/");
+  await page.getByLabel(/What's your video about/).fill("A sidebar preview story");
+  await page.getByRole("radio",{name:/10\s*sec/}).check();
+  await page.getByRole("radio",{name:/^Vertical/}).check();
+  await page.getByLabel(/Background music/).selectOption("none");
+  await page.getByRole("button",{name:"Create video"}).click();
+  await expect(page).toHaveURL(/\/jobs\/\d{8}-\d{6}_/);
+  const jobPath=new URL(page.url()).pathname;
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+  await page.goto("/new/video");
+  const player=page.getByLabel("Latest video");
+  await expect(player).toBeVisible();
+  await expect(player).toHaveAttribute("src",`/api${jobPath}/video`);
+  await expect(page.getByRole("heading",{name:"A sidebar preview story"})).toBeVisible();
+  await expect(page.locator(".sidebar-player-pill")).toContainText("9:16");
+  await expect(page.locator(".sidebar-player-meta")).toContainText("720p");
+  await expect(page.locator(".sidebar-player-meta")).toContainText("10s");
+  expect(await player.evaluate((node:HTMLVideoElement)=>node.paused)).toBe(true);
+  await expect.poll(()=>player.evaluate((node:HTMLVideoElement)=>node.readyState)).toBeGreaterThanOrEqual(2);
+  expect(await player.evaluate(async(node:HTMLVideoElement)=>{node.muted=true;await node.play();return !node.paused;})).toBe(true);
+  await expect(page.getByRole("link",{name:/Open project/})).toHaveAttribute("href",jobPath);
+  const download=page.waitForEvent("download");
+  await page.locator(".sidebar-player").getByRole("link",{name:/Download MP4/}).click();
+  expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:"test-results/sidebar-player.png",fullPage:true});
 });
 
 test("new canvas selection reaches the payload, player and ratio label",async({page})=>{

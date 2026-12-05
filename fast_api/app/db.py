@@ -153,6 +153,29 @@ class JobSourceRecord(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="video")
     model: Mapped[str | None] = mapped_column(String(255))
     generation_mode: Mapped[str | None] = mapped_column(String(16))
+    license_id: Mapped[str | None] = mapped_column(String(64))
+    license_version: Mapped[str | None] = mapped_column(String(32))
+
+
+class MediaUsageRecord(Base):
+    __tablename__ = "media_usage"
+    __table_args__ = (
+        Index("ix_media_usage_workspace_used_at", "workspace_id", "used_at"),
+        Index("ix_media_usage_workspace_provider_video", "workspace_id", "provider", "video_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    video_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    signature: Mapped[dict] = mapped_column(JSON_VALUE, nullable=False)
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 def resolve_database_url(project_root: Path | str | None = None) -> URL:

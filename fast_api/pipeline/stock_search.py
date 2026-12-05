@@ -45,7 +45,12 @@ def public_ranking(value):
 
 
 def broll_inputs(script, settings):
-    return {"script":script, "format":settings.video_format, "resolution":settings.output_resolution,
+    return {"script":script, **broll_settings(settings)}
+
+
+def broll_settings(settings):
+    """Every settings-derived B-roll input; the single definition shared with the render fingerprint."""
+    return {"format":settings.video_format, "resolution":settings.output_resolution,
             "search":search_options(settings),
             "providers":{"pexels":bool(settings.pexels_api_key),
                          "pixabay":bool(settings.pixabay_api_key),

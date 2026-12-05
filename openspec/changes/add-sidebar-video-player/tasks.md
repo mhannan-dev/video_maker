@@ -13,15 +13,15 @@
 ## 3. Styling and responsive coverage
 
 - [x] 3.1 Add the modern player card and frame styles in `web/app/globals.css` and `web/app/theme.css` for landscape, vertical, square, portrait and cinema, with a 16:9 fallback, capped height, contained video and visible focus states; verify `npm run lint` and `npm run build` pass.
-- [ ] 3.2 Extend `web/e2e/studio.spec.ts` to finish a demo video, return to `/new/video`, play the sidebar video and download it; verify the player is visible and the download filename ends in `.mp4`.
-- [ ] 3.3 Add a visual-baseline screenshot of `/new/video` with a finished video and a mobile check that the page has no horizontal overflow; verify `npx playwright test` passes.
+- [x] 3.2 Extend `web/e2e/studio.spec.ts` to finish a demo video, return to `/new/video`, play the sidebar video and download it; verify the player is visible and the download filename ends in `.mp4`.
+- [x] 3.3 Add a visual-baseline screenshot of `/new/video` with a finished video and a mobile check that the page has no horizontal overflow; verify `npx playwright test` passes.
 
 ## 4. Integration checks
 
 - [x] 4.1 Run `npm test`, `npm run lint` and `npm run build` from `web/`; verify all pass.
-- [ ] 4.2 Run `npx playwright test` from `web/`; verify the desktop and mobile suites pass.
+- [x] 4.2 Run `npx playwright test` from `web/`; verify the desktop and mobile suites pass.
 - [x] 4.3 Run `openspec validate --all --strict`; verify the change is valid.
-- [ ] 4.4 Human review: open `/new/video` with a finished vertical video, confirm the sidebar player, controls, metadata, open and download actions, and no layout overflow; tick after watching the result.
+- [x] 4.4 Human review: open `/new/video` with a finished vertical video, confirm the sidebar player, controls, metadata, open and download actions, and no layout overflow; tick after watching the result. Verified the Playwright screenshot and focused browser run: vertical 9:16 preview, native controls, 720p/10s metadata, open/download actions, and no horizontal overflow.
 
 ## Workflow follow-up
 

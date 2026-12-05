@@ -41,7 +41,7 @@ def wait_job(client, identifier, status):
 @pytest.mark.parametrize("field,value", [("topic"," "),("topic","x"*5001),("duration",1000),
     ("duration",4),("format","wide"),("resolution","4k"),("bgm","../secret.mp3"),
     ("bgm","C:\\secret.mp3"),("bgm","missing.mp3"),("voiceover_enabled","false"),
-    ("voiceover_enabled",0)])
+    ("voiceover_enabled",0),("language","fr")])
 def test_invalid_requests_create_nothing(client, field, value):
     result = client.post("/api/jobs", json={"topic":"Topic", field:value})
     assert result.status_code == 422
@@ -360,9 +360,17 @@ def test_create_job_for_every_canvas(client, video_format):
 def test_options_fallback_cache_and_status(client):
     a, b = client.get("/api/options").json(), client.get("/api/options").json()
     assert a == b
-    assert a["voices"][0]["name"] == "bn-BD-NabanitaNeural"  # default language is bn
+    assert a["languages"] == [{"code":"bn","name":"Bangla"},{"code":"en","name":"English"}]
+    assert a["default_language"] == "bn"
+    assert a["tts_providers"][0]["voices"][0]["voice_id"] == "bn-BD-NabanitaNeural"
+    assert a["tts_providers"][0]["default_voices"] == {
+        "bn":"bn-BD-NabanitaNeural", "en":"en-US-AriaNeural",
+    }
+    assert "voices" not in a  # only the normalized provider catalog is public
     assert a["duration_presets"] == [10,15,20,30,60]
     assert a["defaults"]["voiceover_enabled"] is True
+    assert {item["id"] for item in a["tts_fallbacks"]} == {"coqui", "piper"}
+    assert all(isinstance(item["ready"], bool) and item["hint"] for item in a["tts_fallbacks"])
     assert a["resolution_presets"] == [
         {"value":"720p","label":"HD · 720p"},
         {"value":"1080p","label":"Full HD · 1080p"},
@@ -382,8 +390,65 @@ def test_options_fallback_cache_and_status(client):
     assert next(item for item in status if item["name"] == "FFmpeg")["required"] is True
     subtitles = next(item for item in status if item["name"] == "FFmpeg subtitles")
     elevenlabs = next(item for item in status if item["name"] == "ElevenLabs")
+    piper = next(item for item in status if item["name"] == "Piper TTS fallback")
     assert subtitles["required"] is False and subtitles["required_for"] == ["subtitles"]
     assert elevenlabs["required"] is False and elevenlabs["required_for"] == ["voiceover"]
+    assert piper["required"] is False and "Piper" in piper["hint"]
+
+
+def test_job_language_selects_default_voice_and_is_passed_to_pipeline(client):
+    client.app.state.options.settings = lambda: Settings(language="bn")
+    async def catalog(_settings):
+        return {
+            "edge":[
+                {"provider":"edge","voice_id":"bn-BD-NabanitaNeural","languages":["bn"]},
+                {"provider":"edge","voice_id":"en-US-AriaNeural","languages":["en"]},
+            ],
+            "elevenlabs":[], "elevenlabs_models":[],
+        }
+    client.app.state.options.voice_catalog = catalog
+    client.app.state.runner.enqueue = lambda job: None
+    response = client.post("/api/jobs", json={"topic":"English story", "language":"en", "bgm":"none"})
+    assert response.status_code == 201, response.text
+    job = response.json()
+    assert job["options"]["language"] == "en"
+    assert job["options"]["voice"] == "en-US-AriaNeural"
+    command = client.app.state.runner.command_for(client.app.state.store.get(job["id"]))
+    assert command[command.index("--language") + 1] == "en"
+
+
+def test_job_rejects_edge_voice_for_a_different_language(client):
+    client.app.state.options.settings = lambda: Settings(language="bn")
+    async def catalog(_settings):
+        return {"edge":[{"provider":"edge","voice_id":"en-US-AriaNeural","languages":["en"]}],
+                "elevenlabs":[], "elevenlabs_models":[]}
+    client.app.state.options.voice_catalog = catalog
+    response = client.post("/api/jobs", json={
+        "topic":"Wrong voice", "language":"bn", "voice":"en-US-AriaNeural", "bgm":"none",
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == "voice"
+    assert client.get("/api/jobs").json() == []
+
+
+def test_job_rejects_elevenlabs_model_known_not_to_support_language(client):
+    client.app.state.options.settings = lambda: Settings(
+        tts_provider="elevenlabs", elevenlabs_api_key="test-key",
+        elevenlabs_model_id_bn="test-model", elevenlabs_voice_id="test-voice",
+    )
+    async def catalog(_settings):
+        return {
+            "edge":[],
+            "elevenlabs":[{"provider":"elevenlabs","voice_id":"test-voice","languages":["bn"]}],
+            "elevenlabs_models":[{"model_id":"test-model", "can_do_text_to_speech":True, "languages":["en"]}],
+        }
+    client.app.state.options.voice_catalog = catalog
+    response = client.post("/api/jobs", json={
+        "topic":"Unsupported model", "language":"bn", "tts_provider":"elevenlabs", "bgm":"none",
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == "tts_provider"
+    assert client.get("/api/jobs").json() == []
 
 
 def test_status_reports_unsplash_as_stock_footage(client):

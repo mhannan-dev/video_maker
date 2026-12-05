@@ -49,7 +49,7 @@ def source_cutaways(script, settings, workspace, records, used):
     if settings.target_duration / len(script["scenes"]) < 4:
         return
     for index in range(1, min(len(records), 7) + 1, 2):
-        if records[index - 1].get("kind", "video") != "video":
+        if records[index - 1].get("kind", "video") != "video" or records[index - 1].get("provider") == "user":
             continue
         scene = script["scenes"][index - 1]
         query = (scene.get("cutaway_keyword") or scene["visual_keyword"])[:60]

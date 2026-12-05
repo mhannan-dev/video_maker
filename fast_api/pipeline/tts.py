@@ -4,7 +4,9 @@ import logging
 import edge_tts
 import requests
 
+from .config import redact
 from .languages import resolve
+from .local_tts import synthesize_local
 from .media import probe_duration, run_ffmpeg
 from .text_normalize import for_tts
 from .workspace import atomic_output, atomic_write, write_json
@@ -129,56 +131,72 @@ def pad_command(source, destination, gap):
 
 
 def voiceover(script, settings, workspace):
-    if settings.tts_provider == "elevenlabs" and not settings.elevenlabs_api_key:
-        raise ValueError("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
-    workspace.durations.unlink(missing_ok=True)
-    workspace.voice_check.unlink(missing_ok=True)
     workspace.set_timing_mode("measured")
-    edge_voices = list_edge_voices() if settings.tts_provider == "edge" else None
     model_id = (
         settings.elevenlabs_model_id_bn or settings.elevenlabs_model_id
         if settings.language == "bn"
         else settings.elevenlabs_model_id
     )
-    durations, waves = [], []
-    for index, scene in enumerate(script["scenes"], 1):
-        narration = for_tts(scene["narration"], settings.language)
-        if settings.tts_provider == "elevenlabs":
-            synthesize_elevenlabs(
-                narration,
-                workspace.audio(index),
-                settings.elevenlabs_api_key,
-                settings.elevenlabs_voice_id,
-                model_id,
-                settings.language,
-            )
-        else:
-            synthesize(
-                narration,
-                workspace.audio(index),
-                settings.tts_voice,
-                settings.tts_rate,
-                settings.tts_pitch,
-                settings.language,
-                edge_voices,
-            )
-        wave = workspace.path(f"audio/scene_{index:02d}.wav")
-        with atomic_output(wave) as temporary:
-            run_ffmpeg(pad_command(workspace.audio(index), temporary, settings.scene_gap))
-        durations.append(probe_duration(wave))
-        waves.append(wave)
-    # Relative paths keep Windows drives and quotes out of the concat syntax.
-    concat = workspace.path("audio/concat.txt")
-    atomic_write(concat, "".join(f"file 'scene_{index:02d}.wav'\n" for index in range(1, len(waves) + 1)))
-    with atomic_output(workspace.voiceover) as temporary:
-        run_ffmpeg(["-f", "concat", "-safe", "0", "-i", "audio/concat.txt",
-                    "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(temporary)], cwd=workspace.root)
-    measured = probe_duration(workspace.voiceover)
-    if abs(sum(durations) - measured) > 0.1 * len(durations):
-        raise RuntimeError("Scene durations do not match combined voiceover duration")
-    write_json(workspace.durations, durations)
-    verify_spoken_language(settings, workspace)
-    return durations
+    providers = [settings.tts_provider, *settings.tts_fallback_providers]
+    failures = []
+
+    for provider_index, provider in enumerate(providers):
+        _clear_voiceover_attempt(script, workspace)
+        try:
+            if provider == "elevenlabs" and not settings.elevenlabs_api_key:
+                raise ValueError("ELEVENLABS_API_KEY is required when TTS_PROVIDER=elevenlabs")
+            edge_voices = list_edge_voices() if provider == "edge" else None
+            durations, waves = [], []
+            for index, scene in enumerate(script["scenes"], 1):
+                narration = for_tts(scene["narration"], settings.language)
+                if provider == "elevenlabs":
+                    synthesize_elevenlabs(
+                        narration, workspace.audio(index), settings.elevenlabs_api_key,
+                        settings.elevenlabs_voice_id, model_id, settings.language,
+                    )
+                elif provider == "edge":
+                    synthesize(
+                        narration, workspace.audio(index), settings.tts_voice,
+                        settings.tts_rate, settings.tts_pitch, settings.language, edge_voices,
+                    )
+                else:
+                    synthesize_local(provider, narration, workspace.audio(index), settings, settings.language)
+                wave = workspace.path(f"audio/scene_{index:02d}.wav")
+                with atomic_output(wave) as temporary:
+                    run_ffmpeg(pad_command(workspace.audio(index), temporary, settings.scene_gap))
+                durations.append(probe_duration(wave))
+                waves.append(wave)
+            # Relative paths keep Windows drives and quotes out of the concat syntax.
+            concat = workspace.path("audio/concat.txt")
+            atomic_write(concat, "".join(
+                f"file 'scene_{index:02d}.wav'\n" for index in range(1, len(waves) + 1)
+            ))
+            with atomic_output(workspace.voiceover) as temporary:
+                run_ffmpeg(["-f", "concat", "-safe", "0", "-i", "audio/concat.txt",
+                            "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(temporary)], cwd=workspace.root)
+            measured = probe_duration(workspace.voiceover)
+            if abs(sum(durations) - measured) > 0.1 * len(durations):
+                raise RuntimeError("Scene durations do not match combined voiceover duration")
+            write_json(workspace.durations, durations)
+            verify_spoken_language(settings, workspace)
+            logger.info("Voiceover synthesized with %s", provider)
+            return durations
+        except Exception as error:
+            failures.append(f"{provider}: {redact(error)}")
+            _clear_voiceover_attempt(script, workspace)
+            if provider_index < len(providers) - 1:
+                logger.warning("TTS provider %s failed; trying the next provider: %s", provider, redact(error))
+
+    raise RuntimeError("Voiceover synthesis failed. " + "; ".join(failures)) from None
+
+
+def _clear_voiceover_attempt(script, workspace):
+    for index, _scene in enumerate(script["scenes"], 1):
+        workspace.audio(index).unlink(missing_ok=True)
+        workspace.path(f"audio/scene_{index:02d}.wav").unlink(missing_ok=True)
+    for path in (workspace.path("audio/concat.txt"), workspace.voiceover,
+                 workspace.durations, workspace.voice_check):
+        path.unlink(missing_ok=True)
 
 
 def verify_spoken_language(settings, workspace):

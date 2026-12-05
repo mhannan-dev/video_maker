@@ -28,7 +28,7 @@
 ## 5. Studio
 
 - [x] 5.1 Add `QaReport` types, `api.qa(jobId)` returning `null` on 404, and the "Quality checks" panel in `JobView` (passed / warnings with `m:ss` ranges and scene numbers / unavailable / no report); component tests for all four states; verify `npm test` and `npm run lint` pass
-- [ ] 5.2 Playwright: a fake-mode job shows the Quality checks panel with its warning; verify `npx playwright test` passes
+- [x] 5.2 Playwright: a fake-mode job shows the Quality checks panel with its warning; verify `npx playwright test` passes
 
 ## 6. Docs and verification
 

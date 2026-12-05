@@ -9,7 +9,7 @@ import time
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from pipeline.workspace import Workspace, atomic_write, write_json
+from pipeline.workspace import Workspace, atomic_write, read_json, write_json
 
 STEPS = ("script", "broll", "voiceover", "subtitles", "render")
 
@@ -79,13 +79,32 @@ def main():
                 print(f"ERROR Step {step} failed in workspace {workspace.root}: {error}", file=sys.stderr, flush=True)
                 return 1
             if step == "script":
+                narration = ("এটি আপনার ভিডিওর অফলাইন প্রিভিউ।" if args.language == "bn"
+                             else "This is an offline preview of your video.")
                 write_json(workspace.script, {"title": args.topic, "scenes": [
-                    {"narration": "This is an offline preview of your video.", "visual_keyword": "ocean waves"}]})
+                    {"narration": narration, "visual_keyword": "ocean waves"}]})
             elif step == "broll":
                 if os.environ.get("FAKE_SOURCE_KIND") == "card":
                     # A text-card scene: no footage file, no licence.
                     write_json(workspace.sources, [{"scene_index": 1, "kind": "card", "provider": "generated",
                         "video_id": "", "page_url": "", "author": "", "keyword": "ocean waves"}])
+                    print(f"INFO Finished step {step}", file=sys.stderr, flush=True)
+                    continue
+                if workspace.path("custom_media.json").is_file():
+                    # Creator media: the creator's clips fill their scenes, demo footage the rest.
+                    manifest = read_json(workspace.path("custom_media.json"))
+                    assigned = {clip["scene"]: clip for clip in manifest.get("clips", [])}
+                    records = []
+                    for index, scene in enumerate(read_json(workspace.script)["scenes"], 1):
+                        shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.clip(index))
+                        clip = assigned.get(index)
+                        records.append({"scene_index": index, "kind": "video", "keyword": scene["visual_keyword"],
+                            **({"provider": "user", "video_id": clip["upload_id"], "author": "You", "page_url": "",
+                                "license_url": None, "keep_audio": clip["keep_audio"]} if clip else
+                               {"provider": "demo", "video_id": f"local-{index}", "author": "Local test pattern",
+                                "page_url": "https://www.pexels.com/license/",
+                                "license_url": "https://www.pexels.com/license/"})})
+                    write_json(workspace.sources, records)
                     print(f"INFO Finished step {step}", file=sys.stderr, flush=True)
                     continue
                 shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), workspace.clip(1))
@@ -99,21 +118,24 @@ def main():
             elif step == "voiceover":
                 workspace.durations.unlink(missing_ok=True)
                 workspace.set_timing_mode("measured")
-                atomic_write(workspace.audio(1), b"offline scene placeholder")
+                scene_count = len(read_json(workspace.script)["scenes"])
+                for index in range(1, scene_count + 1):
+                    atomic_write(workspace.audio(index), b"offline scene placeholder")
                 with wave.open(str(workspace.voiceover), "wb") as audio:
                     audio.setnchannels(1)
                     audio.setsampwidth(2)
                     audio.setframerate(8000)
                     audio.writeframes(b"\0\0" * 8000)
-                write_json(workspace.durations, [1.0])
+                write_json(workspace.durations, [1.0 / scene_count] * scene_count)
             elif step == "subtitles":
-                atomic_write(workspace.subtitles, "1\n00:00:00,000 --> 00:00:00,900\nOffline preview\n")
+                caption = "অফলাইন প্রিভিউ" if args.language == "bn" else "Offline preview"
+                atomic_write(workspace.subtitles, f"1\n00:00:00,000 --> 00:00:00,900\n{caption}\n")
             elif step == "render":
                 output_dir.mkdir(parents=True, exist_ok=True)
                 output = workspace.output_path(output_dir)
                 shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), output)
                 if not args.no_subtitles and args.voiceover_enabled:
-                    atomic_write(workspace.output_srt(output_dir), workspace.subtitles.read_text())
+                    atomic_write(workspace.output_srt(output_dir), workspace.subtitles.read_text(encoding="utf-8"))
                 # A sample quality report so the studio and e2e tests have a warning to show.
                 write_json(workspace.path("qa.json"), {
                     "version": 1, "status": "warnings", "created_at": "2026-12-04T10:00:00+00:00",
