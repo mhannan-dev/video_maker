@@ -68,6 +68,7 @@ def fake_media_signatures(monkeypatch, request):
                                    for offset in (0, 8, 16)]}
 
     monkeypatch.setattr(dedupe, "signature_for", signature)
+    monkeypatch.setattr(dedupe, "signature_for_image", lambda path: signature(path))
 
 
 def pytest_sessionfinish(session, exitstatus):

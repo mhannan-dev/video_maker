@@ -390,3 +390,74 @@ says `unavailable`.
 The report is served by `GET /api/jobs/{job_id}/qa` (`404 "Quality report not available"`
 for unfinished jobs and videos rendered before this feature) and shown in the studio's
 **Quality checks** panel. Thresholds are starting values for the human viewing review.
+
+## Timeline manifest, repeated footage, licences and credits
+
+**Timeline manifest (`timeline.json`).** Before rendering, the render step writes
+`timeline.json` in the run workspace: every scene's media file, in/out points, speed,
+framing, held frame, cutaway and key text, plus the voiceover, clip-sound bed, music,
+volume, ducking and captions. The final video is made from this file only.
+
+- **Reuse or rebuild.** The manifest records a hash of the inputs it was built from
+  (script, sources, durations, fill plan, captions, audio and the media files). On the
+  next render it is reused when that hash matches, and rebuilt, with a log line, when it
+  doesn't or a recorded file is gone.
+- **Editing.** You can edit `timeline.json` by hand, for example to point a scene at another
+  file under `clips/`, then resume. The render fingerprint includes the manifest's
+  hash, so an edit re-renders only the render step and earlier steps are reused.
+- **Caveat.** A change to any input (new footage, new voiceover, a script change) rebuilds
+  the manifest and discards manual edits.
+- **Legacy runs.** A run rendered before manifests existed renders once to build one.
+
+**Repeated footage.** Every downloaded clip and photo gets a visual signature: three
+frames, 64-bit dHash each. Two clips match when at least 2 of their 3 frames differ by
+10 bits or fewer, with a ±1 frame shift allowed.
+
+- **Within a job.** A clip that matches one already used is rejected and the next
+  candidate is tried.
+- **Across jobs.** API jobs also avoid footage used by other jobs of the same workspace in
+  the last `DEDUPE_HISTORY_DAYS` days (default `30`; `0` turns it off). The runner writes
+  `history.json` (the newest 2,000 uses) and passes `--history history.json`. A missing
+  history file is ignored, and an invalid one logs a warning; the run continues either
+  way. CLI runs without `--history` apply the within-job rules only.
+- **Low-detail frames.** Fog, night and fade frames hash alike whatever they show, so
+  they are skipped when comparing. A frame is low-detail when its grey levels span 12 or
+  fewer, when at least 32 of its 64 neighbour pairs are near-equal (a dark frame with one
+  street light), or when its hash has 4 or fewer set or unset bits. A clip with fewer than
+  2 detailed frames is judged by provider and ID only. Signatures list these frames in an
+  optional `"low"` field.
+- **Last resort.** When every candidate is a repeat, the least recently used one is
+  chosen and its source record is marked `"repeated": true`.
+- **History is written on success only.** After a job succeeds, its main, fill and
+  cutaway clips are stored as `media_usage` rows.
+
+**Licence registry (`pipeline/licences.py`).** Each provider has one entry: name, URL,
+commercial use, attribution (`required`/`requested`/`none`) and obligations. It covers
+Pexels, Pixabay, Unsplash, Coverr, Wikimedia Commons, Internet Archive, Mixkit, the local
+library, your own media, generated media and the YouTube Audio Library.
+
+- **Selection.** Only providers whose entry allows commercial use are searched.
+- **Local library.** Files from your local library are always allowed. An unknown
+  licence is flagged in credits instead of blocking the file.
+- **Internet Archive.** Only CC0 and Public Domain items are used, because uploaders
+  declare their own licences and Archive does not check them. CC BY and CC BY-SA still
+  come from Wikimedia Commons. Credits add "verify its public-domain status before
+  publishing" to each Archive item.
+- **Obligations.** The Unsplash download ping runs from the registry's obligations.
+- **Source records.** Each record carries `license_id`, `license_version`,
+  `license_name`, `license_url` and `attribution`, and `/api/jobs/{id}/sources` returns
+  them.
+- **Version.** `REGISTRY_VERSION` is the date the entries were last checked against the
+  providers' pages. The registry is a snapshot, not legal advice.
+
+**Credits.** The render step writes `output/<video>.credits.txt` next to the MP4, for
+CLI and API runs alike. It contains:
+
+- each scene's footage credit, including fill clips and cutaways;
+- the music title and its attribution, taken from the track's `assets/bgm/<file>.json`
+  sidecar (there is no music section when the video has no music);
+- a closing review notice.
+
+Unknown-licence local files say "Licence unknown — check before publishing". The API
+serves the file at `GET /api/jobs/{id}/credits` (`text/plain`; `404 Credits not
+available` when there is none), and the studio's job page has a **Copy credits** button.

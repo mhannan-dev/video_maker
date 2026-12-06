@@ -462,6 +462,18 @@ including recognizable people, trademarks, artwork, redistribution restrictions,
 and voice-service usage rights. `sources.json` records provenance and licence
 reference URLs; it is not legal clearance or a snapshot of licence terms.
 
+Every finished video also gets `output/<video>.credits.txt`, with each scene's footage
+credit, the music credit and a review notice. In the studio, press **Copy credits** on the
+job page and paste the text into your video description. The licence names come from a
+versioned registry (`fast_api/pipeline/licences.py`), checked against the providers' pages
+on the date in `REGISTRY_VERSION`.
+
+Footage is not repeated within a video, and API jobs avoid clips the same workspace used
+in the last `DEDUPE_HISTORY_DAYS` days (default `30`, `0` turns it off). Each render
+writes a `timeline.json` manifest you can edit before resuming. See
+[fast_api/README.md](fast_api/README.md#timeline-manifest-repeated-footage-licences-and-credits)
+for details.
+
 Check each music track's licence and attribution requirements. Audio-library
 tracks can have different terms, and Content ID claims are still possible.
 AI-written text also needs factual and editorial review. YouTube may reject

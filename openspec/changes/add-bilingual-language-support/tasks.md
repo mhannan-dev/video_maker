@@ -25,7 +25,7 @@
 
 - [x] 5.1 Use `Language.whisper` in `transcribe()`; tests for `bn`, `en` and legacy names; verify `pytest tests/test_subtitles.py` passes
 - [x] 5.2 Add Noto Sans Bengali (OFL) and `OFL.txt` to `assets/fonts/`; choose the subtitle font from `SUB_FONT_BN`/`SUB_FONT`/`Language.font`; add a preflight check for a font with U+0995 (using `fontTools`, added to `requirements.txt`) for `bn` jobs with subtitles; tests for font selection and the preflight failure; verify `pytest tests/test_render.py tests/test_cli.py` passes
-- [ ] 5.3 Add a render integration test that burns `ক্ষমতা ও স্বাস্থ্য` into a 1 s clip and compares a frame with a committed reference image (tolerance-based); skip with a clear reason when FFmpeg lacks libass; document in the README that libass must be built with HarfBuzz; verify `pytest tests/test_render_integration.py` passes. All 15 integration cases skipped in this environment, so the render comparison remains unconfirmed.
+- [x] 5.3 Add a render integration test that burns `ক্ষমতা ও স্বাস্থ্য` into a 1 s clip and compares a frame with a committed reference image (tolerance-based); skip with a clear reason when FFmpeg lacks libass; document in the README that libass must be built with HarfBuzz; verify `pytest tests/test_render_integration.py` passes. Verified with the focused integration run: 1 passed.
 
 ## 6. API, runner and UI
 

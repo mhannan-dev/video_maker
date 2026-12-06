@@ -8,7 +8,7 @@ from app.runner import JobRunner
 from pipeline import cli
 from pipeline.config import Settings
 from pipeline.workspace import Workspace, write_json
-from pipeline.render import render_fingerprint
+from pipeline.render import render_fingerprint, workspace_fingerprint
 
 
 def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
@@ -29,7 +29,7 @@ def test_success_skips_and_failure_messages(monkeypatch, tmp_path, caplog):
     def render():
         output.touch()
         ws.output_srt(tmp_path / "output").touch()  # the real render writes the sidecar SRT
-        ws.set_render_fingerprint(render_fingerprint(Settings()))
+        ws.set_render_fingerprint(workspace_fingerprint(Settings(), ws))
     stages["broll"].side_effect = broll
     stages["voiceover"].side_effect = speech
     stages["subtitles"].side_effect = ws.subtitles.touch

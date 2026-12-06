@@ -25,14 +25,17 @@ def test_renders_all_scenes_from_local_library_without_stock_keys(tmp_path, monk
     monkeypatch.setattr(config, "PROJECT_ROOT", root)
     monkeypatch.setattr(local_library, "PROJECT_ROOT", root)
     monkeypatch.setattr(paths, "PROJECT_ROOT", root)
+    from pipeline import broll as _broll
+    for _name in ("search_commons", "search_archive", "search_commons_photos", "search_archive_photos"):
+        monkeypatch.setattr(_broll, _name, lambda *args, **kwargs: [])
 
     rows = []
     for index, (title, query, color) in enumerate((
-        ("Cargo ship at container port", "cargo ship port", "blue"),
-        ("Banking office teamwork", "banking office", "green"),
+        ("Cargo ship at container port", "cargo ship port", "testsrc2"),
+        ("Banking office teamwork", "banking office", "mandelbrot"),
     ), 1):
         filename = f"manual-{index}.mp4"
-        run_ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:size=1280x720:rate=25",
+        run_ffmpeg(["-f", "lavfi", "-i", f"{color}=size=1280x720:rate=25",
                     "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(folder / filename)])
         rows.append({"filename": filename, "title": title, "query": query, "provider": "local",
                      "id": f"manual-{index}", "license": "CC0 1.0", "width": 1280, "height": 720})
@@ -78,14 +81,17 @@ def test_mixed_local_and_online_scenes_keep_library_files_identical(tmp_path, mo
     monkeypatch.setattr(config, "PROJECT_ROOT", root)
     monkeypatch.setattr(local_library, "PROJECT_ROOT", root)
     monkeypatch.setattr(paths, "PROJECT_ROOT", root)
+    from pipeline import broll as _broll
+    for _name in ("search_commons", "search_archive", "search_commons_photos", "search_archive_photos"):
+        monkeypatch.setattr(_broll, _name, lambda *args, **kwargs: [])
 
     rows = []
     for index, (title, query, color) in enumerate((
-        ("Cargo ship at container port", "cargo ship port", "blue"),
-        ("Banking office teamwork", "banking office", "green"),
+        ("Cargo ship at container port", "cargo ship port", "testsrc2"),
+        ("Banking office teamwork", "banking office", "mandelbrot"),
     ), 1):
         filename = f"mixed-{index}.mp4"
-        run_ffmpeg(["-f", "lavfi", "-i", f"color=c={color}:size=1280x720:rate=25",
+        run_ffmpeg(["-f", "lavfi", "-i", f"{color}=size=1280x720:rate=25",
                     "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(folder / filename)])
         rows.append({"filename": filename, "title": title, "query": query, "provider": "local",
                      "id": f"mixed-{index}", "license": "CC0 1.0", "width": 1280, "height": 720})
@@ -93,7 +99,7 @@ def test_mixed_local_and_online_scenes_keep_library_files_identical(tmp_path, mo
     original = {path.name: path.read_bytes() for path in folder.glob("*.mp4")}
 
     online = tmp_path / "online.mp4"
-    run_ffmpeg(["-f", "lavfi", "-i", "color=c=red:size=1280x720:rate=25", "-t", "5",
+    run_ffmpeg(["-f", "lavfi", "-i", "smptebars=size=1280x720:rate=25", "-t", "5",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", str(online)])
     candidate = broll.Clip("pexels", "online-1", "https://www.pexels.com/video/1/",
         "Creator", "rare nebula", str(online), 1280, 720, duration=5)

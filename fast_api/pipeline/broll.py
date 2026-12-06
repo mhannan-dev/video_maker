@@ -11,6 +11,7 @@ from pathlib import Path
 import requests
 
 from . import dedupe as dedupe_module
+from . import licences
 from .config import redact
 from .coverr import CoverrClient, CoverrError, LICENSE_URL as COVERR_LICENSE, MAX_BYTES as COVERR_MAX_DOWNLOAD_BYTES
 from .workspace import atomic_output, write_json
@@ -72,6 +73,7 @@ class Visual:
     library_file: str = ""
     signature: dict | None = None
     repeated: bool = False
+    license_version: str = ""
 
 
 # Existing stock-search and effect helpers import Clip. Keep the alias while the
@@ -286,6 +288,12 @@ def normalize_open_license(name, url=""):
     return None
 
 
+# Internet Archive's terms limit use to "scholarship and research" unless an item's declared
+# licence can be trusted, and uploader declarations are not verified. Only public-domain
+# dedications are accepted from Archive (user decision, 2026-12-06); Commons keeps CC BY/BY-SA.
+ARCHIVE_LICENSES = frozenset({"cc0-1.0", "public-domain"})
+
+
 def _open_license_fields(name, url):
     license_id = normalize_open_license(name, url)
     if not license_id:
@@ -304,6 +312,8 @@ def _open_license_fields(name, url):
 def _open_visual(provider, identifier, page, author, keyword, url, width, height, description,
                  license_name, license_url, kind):
     license_fields = _open_license_fields(license_name, license_url)
+    if provider == "archive" and license_fields and license_fields[0] not in ARCHIVE_LICENSES:
+        return None
     if (not license_fields or not isinstance(url, str) or not url.startswith("https://")
             or not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0
             or min(width, height) < 90 or not page.startswith("https://")):
@@ -513,24 +523,55 @@ def fetch_visual(clip, target):
         download(clip.download_url, target)
 
 
+_licence_skips_logged = set()
+
+
+def _licensed(named):
+    """Keep (key, search) pairs whose provider has a commercial-use registry entry.
+
+    A skipped provider is logged once per process, as design.md decision 5 asks."""
+    kept = []
+    for key, provider, search in named:
+        if licences.allowed(provider):
+            kept.append((key, search))
+        elif provider not in _licence_skips_logged:
+            _licence_skips_logged.add(provider)
+            logger.warning("Provider %s has no commercial licence entry; skipping it", provider)
+    return tuple(kept)
+
+
+def stock_video_providers(settings):
+    """Configured online stock *video* providers, in search order, licence-gated."""
+    return _licensed(((settings.pexels_api_key, "pexels", search_pexels),
+                      (settings.pixabay_api_key, "pixabay", search_pixabay),
+                      (settings.coverr_api_key, "coverr", search_coverr)))
+
+
 def stock_providers(settings):
-    return ((settings.pexels_api_key, search_pexels),
-            (settings.pixabay_api_key, search_pixabay),
-            (settings.coverr_api_key, search_coverr),
-            (settings.unsplash_access_key, search_unsplash))
+    return (*stock_video_providers(settings),
+            *_licensed(((settings.unsplash_access_key, "unsplash", search_unsplash),)))
+
+
+def fulfil_obligations(clip, settings):
+    """Carry out the registry obligations for selected media; failures only log."""
+    item = licences.entry(getattr(clip, "provider", ""))
+    if item and "unsplash-download-tracking" in item["obligations"]:
+        trigger_unsplash_download(clip, settings.unsplash_access_key)
 
 
 def _scene_providers(settings, kind):
     from .local_library import search_local
-    configured = stock_providers(settings)
     if kind == "video":
-        video_providers = tuple(provider for provider in configured[:3]
-                                if provider[1] is not search_unsplash)
-        return ((None, search_local), *video_providers, (None, search_commons), (None, search_archive))
-    photos = ((settings.pexels_api_key, search_pexels_photos),
-              (settings.pixabay_api_key, search_pixabay_photos),
-              (settings.unsplash_access_key, search_unsplash))
-    return (*photos, (None, search_commons_photos), (None, search_archive_photos))
+        # Local library files are allowed whatever their recorded licence (user decision);
+        # each visual is still checked with licences.allowed_clip below.
+        return ((None, search_local), *stock_video_providers(settings),
+                *_licensed(((None, "wikimedia", search_commons), (None, "archive", search_archive))))
+    else:
+        photos = ((settings.pexels_api_key, "pexels", search_pexels_photos),
+                  (settings.pixabay_api_key, "pixabay", search_pixabay_photos),
+                  (settings.unsplash_access_key, "unsplash", search_unsplash))
+    return _licensed((*photos, (None, "wikimedia", search_commons_photos),
+                      (None, "archive", search_archive_photos)))
 
 
 def source_scene(scene, index, settings, used, unusable=frozenset(), include_card=True,
@@ -572,8 +613,11 @@ def source_scene(scene, index, settings, used, unusable=frozenset(), include_car
                 logger.warning("Stock %s search failed for scene %s (%s)", kind, index, provider_name)
                 continue
             for visual in candidates:
+                if not licences.allowed_clip(visual):
+                    continue
                 if visual.kind == "video" and kind == "photo" and visual.provider != "unsplash":
                     visual.kind = "photo"
+                licences.ensure(visual)
                 identity = (visual.provider, visual.video_id)
                 if identity in unusable:
                     continue
@@ -591,6 +635,7 @@ def source_scene(scene, index, settings, used, unusable=frozenset(), include_car
     if dedupe is not None:
         visual = dedupe_module.last_resort(rejected, unusable)
         if visual is not None:
+            licences.ensure(visual)
             visual.repeated = True
             logger.info("Scene %s: reusing least recently used footage (%s %s)",
                         index, visual.provider, visual.video_id)
@@ -606,9 +651,11 @@ def _remember_clip_signature(clip, workspace, index, dedupe, rejected):
     """Attach a signature and reject a near-duplicate unless this is a last resort."""
     if dedupe is None:
         return
-    path = workspace.photo(index) if clip.kind == "photo" else workspace.clip(index)
+    photo = clip.kind == "photo"
+    path = workspace.photo(index) if photo else workspace.clip(index)
     try:
-        signature = dedupe_module.signature_for(path)
+        signature = (dedupe_module.signature_for_image(path) if photo
+                     else dedupe_module.signature_for(path))
     except dedupe_module.DedupeError as error:
         raise ValueError("Clip frames cannot be read") from error
     clip.signature = signature
@@ -689,6 +736,7 @@ def source_broll(script, settings, workspace, history=None):
                                           generation, reported, session, rejected)
         previous = clip
         if clip.kind != "card":
+            licences.ensure(clip)
             used.add((clip.provider, clip.video_id))
         record = asdict(clip)
         record.pop("download_url")
@@ -697,7 +745,7 @@ def source_broll(script, settings, workspace, history=None):
             record.pop("model", None)
         if not record.get("generation_mode"):
             record.pop("generation_mode", None)
-        for field in ("license_name", "license_id", "attribution", "license_url"):
+        for field in ("license_name", "license_id", "license_version", "attribution", "license_url"):
             if not record.get(field):
                 record.pop(field, None)
         if not record.get("signature"):
@@ -749,7 +797,7 @@ def download_visual(clip, index, settings, workspace):
     if clip.provider != "unsplash":
         fetch_visual(clip, workspace.clip(index))
         return
-    trigger_unsplash_download(clip, settings.unsplash_access_key)
+    fulfil_obligations(clip, settings)
     photo = workspace.path(f"clips/scene_{index:02d}.photo.jpg")
     try:
         download(clip.download_url, photo, expected_type="image/")

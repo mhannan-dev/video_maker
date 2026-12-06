@@ -164,7 +164,7 @@ class OptionService:
                         "visual_generation_mode":"off",
                         "language":settings.language, "voice":default_voice,
                         "tts_provider":settings.tts_provider, "bgm":"none" if settings.bgm_disabled else music,
-                        "resolution":"720p", "frame_rate":settings.frame_rate,
+                        "resolution":"1080p", "frame_rate":settings.frame_rate,
                         "voiceover_enabled":settings.voiceover_enabled},
             "tts_providers":[
                 {"id":"edge", "label":"Microsoft Edge TTS", "configured":True,

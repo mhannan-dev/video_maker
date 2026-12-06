@@ -1,8 +1,32 @@
 """Create a readable credits sidecar from safe source records."""
 
+import json
 from pathlib import Path
 
 from .workspace import atomic_output
+
+REVIEW_NOTICE = ("Review notice: Recognisable people, logos, trademarks and possible Content ID claims "
+                 "were not checked automatically. Review the video before publishing.")
+
+
+def music_credit(bgm_dir, track):
+    """Title and attribution of a music track from its `assets/bgm/<file>.json` sidecar.
+
+    A track without a valid sidecar is still named by its file name, so the credits never
+    hide that music was used. Returns ("", "") when there is no track."""
+    if not track:
+        return "", ""
+    name = Path(str(track)).name
+    sidecar = Path(bgm_dir) / f"{name}.json"
+    try:
+        record = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        record = None
+    if not isinstance(record, dict) or record.get("filename") != name:
+        return name, ""
+    title = str(record.get("title") or name).strip()
+    attribution = str(record.get("attribution") or "").strip()
+    return title, attribution
 
 
 def credits_text(records, music_title="", music_attribution=""):
@@ -37,6 +61,8 @@ def credits_text(records, music_title="", music_attribution=""):
                 lines.append("  Attribution required")
             elif attribution == "requested":
                 lines.append("  Attribution requested")
+        if provider == "archive":
+            lines.append("  Internet Archive item — verify its public-domain status before publishing")
         if record.get("library_file"):
             lines.append(f"  Local file: {record['library_file']}")
 
@@ -55,7 +81,7 @@ def credits_text(records, music_title="", music_attribution=""):
             lines.append(f"  {music_title}")
         if music_attribution:
             lines.append(f"  {music_attribution}")
-    lines.extend(["", "Review notice: Check recognizable people, logos, trademarks, and platform claims before publishing."])
+    lines.extend(["", REVIEW_NOTICE])
     return "\n".join(lines) + "\n"
 
 

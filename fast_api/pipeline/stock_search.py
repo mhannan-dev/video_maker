@@ -6,6 +6,7 @@ import math
 import re
 
 from . import dedupe as dedupe_module
+from . import licences
 from .stock_embeddings import LocalEmbedder, VectorIndex, MODEL
 from .workspace import read_json, write_json
 
@@ -173,6 +174,9 @@ def rank_candidates(clips, plan, settings, semantic, previous=None):
 
 
 def _unused_candidate(clip, used, dedupe, rejected):
+    if not licences.allowed_clip(clip):
+        return False
+    licences.ensure(clip)
     identity = (clip.provider, clip.video_id)
     last_used = dedupe.identity_last_used(*identity) if dedupe is not None else None
     if identity in used or last_used is not None:

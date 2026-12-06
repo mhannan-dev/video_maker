@@ -86,3 +86,14 @@ export async function qaReport(path:string):Promise<QaReport|null>{
   try {return await api<QaReport>(path);}
   catch(error){if(error instanceof ActionError&&error.status===404)return null; throw error;}
 }
+/** Paste-ready credits text for a finished job, or null when it has none (404). */
+export async function credits(jobId:string):Promise<string|null>{
+  let response:Response;
+  try {response=await fetch(`/api/jobs/${encodeURIComponent(jobId)}/credits`);}
+  catch {throw new ApiUnreachable();}
+  if(response.status===404)return null;
+  if(response.status>=500)throw new ApiUnreachable();
+  if(response.status===401&&typeof window!=="undefined")window.dispatchEvent(new Event("auth:unauthorized"));
+  if(!response.ok)throw new ActionError("Credits could not be loaded.",response.status);
+  return response.text();
+}

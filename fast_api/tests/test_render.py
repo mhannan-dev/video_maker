@@ -265,3 +265,65 @@ def test_render_plans_fill_and_framing_per_scene(monkeypatch, tmp_path):
     assert plans[2]["still"] and plans[2]["hold_seconds"] == 4
     assert all("-stream_loop" not in args for args in calls)
     assert "fill_02.mp4" in " ".join(map(str, calls[1]))
+
+
+def _rendered_workspace(monkeypatch, tmp_path):
+    ws = Workspace.create(tmp_path / "temp", "topic")
+    script = {"title": "My Video", "scenes": [{}]}
+    write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": 1}])
+    write_json(ws.durations, [2])
+    ws.clip(1).write_bytes(b"clip one")
+    ws.voiceover.touch()
+    ws.subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n")
+    monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(render, "probe_duration", lambda _: 2)
+    run = Mock(side_effect=lambda args, cwd: Path(args[-1]).touch())
+    monkeypatch.setattr(render, "run_ffmpeg", run)
+    render.render_video(script, Settings(), ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+    return ws, script, run
+
+
+def test_edited_manifest_makes_only_the_render_step_stale(monkeypatch, tmp_path):
+    ws, _script, _run = _rendered_workspace(monkeypatch, tmp_path)
+    out = tmp_path / "out"
+    assert ws.done("render", out, render_options=render.workspace_fingerprint(Settings(), ws))
+    manifest = read_json(ws.timeline)
+    manifest["scenes"][0]["layers"][0]["in"] = 0.5
+    manifest["scenes"][0]["layers"][0]["out"] = 2.5
+    write_json(ws.timeline, manifest)
+    assert not ws.done("render", out, render_options=render.workspace_fingerprint(Settings(), ws))
+    assert ws.done("script") and ws.done("broll")
+
+
+def test_unchanged_inputs_keep_the_render_done(monkeypatch, tmp_path):
+    ws, _script, run = _rendered_workspace(monkeypatch, tmp_path)
+    calls = run.call_count
+    fingerprint = render.workspace_fingerprint(Settings(), ws)
+    assert fingerprint["timeline_sha256"] and ws.done("render", tmp_path / "out", render_options=fingerprint)
+    assert run.call_count == calls
+
+
+def test_legacy_run_without_manifest_renders_once_then_is_done(monkeypatch, tmp_path):
+    ws, script, run = _rendered_workspace(monkeypatch, tmp_path)
+    out = tmp_path / "out"
+    legacy = read_json(ws.render_fingerprint_path)
+    legacy.pop("timeline_sha256")
+    write_json(ws.render_fingerprint_path, legacy)
+    ws.timeline.unlink()
+    fingerprint = render.workspace_fingerprint(Settings(), ws)
+    assert fingerprint["timeline_sha256"] is None
+    assert not ws.done("render", out, render_options=fingerprint)
+    render.render_video(script, Settings(), ws, out, tmp_path / "bgm", tmp_path / "fonts")
+    assert ws.timeline.is_file()
+    assert ws.done("render", out, render_options=render.workspace_fingerprint(Settings(), ws))
+
+
+def test_pruned_legacy_run_stays_done_without_a_manifest(monkeypatch, tmp_path):
+    ws, _script, _run = _rendered_workspace(monkeypatch, tmp_path)
+    legacy = read_json(ws.render_fingerprint_path)
+    legacy.pop("timeline_sha256")
+    write_json(ws.render_fingerprint_path, legacy)
+    ws.timeline.unlink()
+    write_json(ws.path("pruned.json"), {"pruned": True})
+    assert "timeline_sha256" not in render.workspace_fingerprint(Settings(), ws)

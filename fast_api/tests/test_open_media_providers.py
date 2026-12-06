@@ -68,7 +68,7 @@ def test_archive_search_fetches_only_bounded_item_metadata_and_selects_hd_file(m
     }]}}
     metadata_response.json.return_value = {
         "metadata": {"title": "Container Film", "creator": "Archive Creator",
-                     "licenseurl": "https://creativecommons.org/licenses/by/4.0/"},
+                     "licenseurl": "https://creativecommons.org/publicdomain/zero/1.0/"},
         "files": [
             {"name": "container film.mp4", "format": "MPEG4", "source": "original",
              "width": "1920", "height": "1080"},
@@ -85,7 +85,7 @@ def test_archive_search_fetches_only_bounded_item_metadata_and_selects_hd_file(m
     assert (visual.provider, visual.video_id, visual.kind) == ("archive", "container-film", "video")
     assert visual.download_url == "https://archive.org/download/container-film/container%20film.mp4"
     assert (visual.author, visual.license_name, visual.license_id, visual.attribution) == (
-        "Archive Creator", "CC BY 4.0", "cc-by-4.0", "required")
+        "Archive Creator", "CC0 1.0", "cc0-1.0", "requested")
     assert visual.page_url == "https://archive.org/details/container-film"
     assert get.call_args_list[0].kwargs["params"]["rows"] == 10
     assert "mediatype:movies" in get.call_args_list[0].kwargs["params"]["q"]
@@ -96,8 +96,11 @@ def test_archive_search_fetches_only_bounded_item_metadata_and_selects_hd_file(m
 @pytest.mark.parametrize("license_url,filename,width,height", [
     ("", "clip.mp4", "1920", "1080"),
     ("https://creativecommons.org/licenses/by-nc/4.0/", "clip.mp4", "1920", "1080"),
-    ("https://creativecommons.org/licenses/by/4.0/", "clip.avi", "1920", "1080"),
-    ("https://creativecommons.org/licenses/by/4.0/", "clip.mp4", "", "1080"),
+    # Archive accepts only CC0 / Public Domain: uploader-declared CC BY(-SA) is not trusted.
+    ("https://creativecommons.org/licenses/by/4.0/", "clip.mp4", "1920", "1080"),
+    ("https://creativecommons.org/licenses/by-sa/4.0/", "clip.mp4", "1920", "1080"),
+    ("https://creativecommons.org/publicdomain/zero/1.0/", "clip.avi", "1920", "1080"),
+    ("https://creativecommons.org/publicdomain/zero/1.0/", "clip.mp4", "", "1080"),
 ])
 def test_archive_skips_unknown_rights_unsupported_files_and_missing_dimensions(
         monkeypatch, license_url, filename, width, height):
@@ -472,3 +475,29 @@ def test_open_license_url_is_canonicalized_and_required_author_is_enforced():
         "https://archive.org/download/item/file.mp4", 1920, 1080, "Finance clip",
         "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/", "video") is None
 
+
+
+def test_archive_accepts_public_domain_mark_but_commons_keeps_cc_by():
+    pd = broll._open_visual("archive", "pd-item", "https://archive.org/details/pd-item", "", "port",
+                            "https://archive.org/download/pd-item/a.mp4", 1920, 1080, "",
+                            "", "https://creativecommons.org/publicdomain/mark/1.0/", "video")
+    assert pd is not None and pd.license_id == "public-domain"
+    by_args = ("Creator", "port", "https://example.org/a.mp4", 1920, 1080, "", "CC BY 4.0",
+               "https://creativecommons.org/licenses/by/4.0/", "video")
+    assert broll._open_visual("archive", "by", "https://archive.org/details/by", *by_args) is None
+    commons = broll._open_visual("wikimedia", "1", "https://commons.wikimedia.org/wiki/File:a", *by_args)
+    assert commons is not None and commons.license_id == "cc-by-4.0"
+
+
+def test_credits_tell_creators_to_verify_archive_items(tmp_path):
+    target = tmp_path / "credits.txt"
+    write_media_credits([{"scene_index": 1, "provider": "archive", "video_id": "pd-item",
+                              "author": "", "page_url": "https://archive.org/details/pd-item",
+                              "license_id": "public-domain", "license_name": "Public Domain",
+                              "attribution": "requested", "license_url": ""},
+                             {"scene_index": 2, "provider": "wikimedia", "video_id": "1",
+                              "author": "A", "page_url": "https://commons.wikimedia.org/wiki/File:a",
+                              "license_id": "cc-by-4.0", "license_name": "CC BY 4.0",
+                              "attribution": "required", "license_url": ""}], target)
+    text = target.read_text(encoding="utf-8")
+    assert text.count("verify its public-domain status") == 1

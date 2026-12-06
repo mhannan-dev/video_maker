@@ -2,7 +2,7 @@
 from copy import deepcopy
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import shutil
@@ -14,9 +14,42 @@ from sqlalchemy.orm import Session
 
 from pipeline.config import Settings, redact
 from pipeline.workspace import Workspace, read_json, write_json
-from .db import JobRecord, JobSourceRecord, persist_job_record
+from .db import JobRecord, JobSourceRecord, MediaUsageRecord, persist_job_record
 
 STEPS = ("script", "broll", "voiceover", "subtitles", "render")
+HISTORY_LIMIT = 2000
+
+
+LICENCE_FIELDS = ("license_id", "license_version", "license_name", "attribution")
+
+
+def public_licence(item):
+    """Licence fields of a source record that are safe to return (short plain text only).
+    `license_url` is handled with the other URL fields. Legacy records simply have none."""
+    result = {}
+    for key in LICENCE_FIELDS:
+        value = item.get(key) if isinstance(item, dict) else None
+        if isinstance(value, str) and value.strip() and len(value) <= 200:
+            result[key] = value.strip()
+    return result
+
+
+def usage_items(records):
+    """Main, fill and cutaway clips with a valid signature, as media_usage rows (no ids yet)."""
+    from pipeline.dedupe import valid_signature
+    items = []
+    for record in records if isinstance(records, list) else []:
+        if not isinstance(record, dict):
+            continue
+        for role, item in (("main", record), ("fill", record.get("fill")), ("cutaway", record.get("cutaway"))):
+            if not isinstance(item, dict) or not valid_signature(item.get("signature")):
+                continue
+            provider, video_id = str(item.get("provider") or ""), str(item.get("video_id") or "")
+            if not provider or not video_id:
+                continue
+            items.append({"provider": provider[:32], "video_id": video_id[:255], "role": role,
+                          "signature": item["signature"]})
+    return items
 JOB_ID = re.compile(r"^\d{8}-\d{6}_[a-z0-9-]+(_\d+)?$")
 _UNSET = object()
 
@@ -221,7 +254,38 @@ class JobStore:
         if isinstance(records, list):
             self.replace_sources(job_id, records)
 
-    def replace_sources(self, job_id, records):
+    def workspace_id_of(self, job_id):
+        with Session(self.engine) as session:
+            return session.scalar(select(JobRecord.workspace_id).where(JobRecord.id == job_id))
+
+    def media_history(self, job_id, days):
+        """Newest clip uses of the job's tenant workspace within `days`, excluding this job.
+
+        Returns the version-1 history file body, or None when there is nothing to send."""
+        if not isinstance(days, int) or days <= 0:
+            return None
+        workspace_id = self.workspace_id_of(job_id)
+        if not workspace_id:
+            return None
+        since = datetime.now(timezone.utc) - timedelta(days=days)
+        with Session(self.engine) as session:
+            rows = session.scalars(
+                select(MediaUsageRecord)
+                .where(MediaUsageRecord.workspace_id == workspace_id,
+                       MediaUsageRecord.job_id != job_id,
+                       MediaUsageRecord.used_at >= since)
+                .order_by(MediaUsageRecord.used_at.desc(), MediaUsageRecord.id.desc())
+                .limit(HISTORY_LIMIT)
+            ).all()
+        if not rows:
+            return None
+        return {"v": 1, "items": [{"provider": row.provider, "video_id": row.video_id,
+                                   "signature": row.signature,
+                                   "used_at": _timestamp_string(row.used_at)} for row in rows]}
+
+    def replace_sources(self, job_id, records, record_usage=False):
+        """Store a job's source records; with `record_usage`, also its media_usage rows
+        (one transaction, so usage only exists for jobs whose sources were stored)."""
         self._workspace_directory(job_id)
         rows = []
         for record in records:
@@ -240,13 +304,25 @@ class JobStore:
                 "kind":record.get("kind", "video"),
                 "model":record.get("model"),
                 "generation_mode":record.get("generation_mode"),
+                "license_id":(str(record["license_id"])[:64] if record.get("license_id") else None),
+                "license_version":(str(record["license_version"])[:32] if record.get("license_version") else None),
             })
         if any(not isinstance(row["scene"], int) for row in rows):
             raise ValueError("Source records must include an integer scene index")
+        workspace_id = self.workspace_id_of(job_id) if record_usage else None
+        usage = []
+        if workspace_id:
+            used_at = datetime.now(timezone.utc)
+            usage = [{**item, "job_id": job_id, "workspace_id": workspace_id, "used_at": used_at}
+                     for item in usage_items(records)]
         with self.lock, self.engine.begin() as connection:
             connection.execute(delete(JobSourceRecord).where(JobSourceRecord.job_id == job_id))
             if rows:
                 connection.execute(JobSourceRecord.__table__.insert(), rows)
+            if record_usage:
+                connection.execute(delete(MediaUsageRecord).where(MediaUsageRecord.job_id == job_id))
+                if usage:
+                    connection.execute(MediaUsageRecord.__table__.insert(), usage)
 
     def sources(self, job_id):
         self._workspace_directory(job_id)
@@ -267,6 +343,7 @@ class JobStore:
             "kind":record.kind,
             **({"model":record.model} if record.model is not None else {}),
             **({"generation_mode":record.generation_mode} if record.generation_mode is not None else {}),
+            **public_licence({"license_id": record.license_id, "license_version": record.license_version}),
         } for record in records]
         try:
             manifest = read_json(self.workspace(job_id).sources)
@@ -276,6 +353,8 @@ class JobStore:
             from pipeline.effects import public_cutaway
             for item in result:
                 saved = details.get((item["scene_index"],item["provider"],str(item["video_id"])),{})
+                # Name and attribution come from the saved record; the columns win for id/version.
+                item.update({**public_licence(saved), **public_licence(item)})
                 ranking = public_ranking(saved.get("ranking"))
                 if ranking is not None:
                     item["ranking"] = ranking

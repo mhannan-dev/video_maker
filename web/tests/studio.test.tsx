@@ -659,3 +659,35 @@ test("a drafting failure is shown and the topic flow still works",async()=>{
   await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
   expect(JSON.parse(request.mock.calls[1][1]!.body as string).topic).toBe("Salt");
 });
+
+// --- Credits and licence names (add-timeline-manifest 4.4) ---
+
+const finished:Job={...base,status:"succeeded",output_file:"video.mp4",steps:{script:"done",broll:"done",voiceover:"done",subtitles:"done",render:"done"}};
+
+test("copy credits copies the credits text and confirms",async()=>{
+  const fetchMock=vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response("Media credits\n",{status:200,headers:{"Content-Type":"text/plain; charset=utf-8"}}));
+  const writeText=vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator,"clipboard",{value:{writeText},configurable:true});
+  render(<JobView job={finished} sources={[]} onAction={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("button",{name:/Copy credits/}));
+  await waitFor(()=>expect(writeText).toHaveBeenCalledWith("Media credits\n"));
+  expect(await screen.findByRole("button",{name:/Copied/})).toBeInTheDocument();
+  expect(fetchMock.mock.calls[0][0]).toBe(`/api/jobs/${finished.id}/credits`);
+});
+
+test("copy credits is hidden when the job has no credits",async()=>{
+  const fetchMock=vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response(JSON.stringify({detail:"Credits not available"}),{status:404}));
+  render(<JobView job={finished} sources={[]} onAction={vi.fn()}/>);
+  await waitFor(()=>expect(fetchMock).toHaveBeenCalled());
+  expect(screen.queryByRole("button",{name:/Copy credits/})).not.toBeInTheDocument();
+});
+
+test("sources table names the licence and flags unknown local licences",()=>{
+  vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response("",{status:404}));
+  render(<JobView job={base} sources={[
+    {scene_index:1,provider:"pexels",video_id:"1",page_url:"",author:"A",keyword:"sea",license_url:"https://www.pexels.com/license/",license_name:"Pexels License"},
+    {scene_index:2,provider:"local",video_id:"x.mp4",page_url:"",author:"",keyword:"city",license_id:"unknown",license_name:"Unknown licence",attribution:"check"},
+  ]} onAction={vi.fn()}/>);
+  expect(screen.getByRole("link",{name:"Licence: Pexels License"})).toHaveAttribute("href","https://www.pexels.com/license/");
+  expect(screen.getByText("Licence unknown — check before publishing")).toBeInTheDocument();
+});

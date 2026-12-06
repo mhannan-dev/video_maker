@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import requests
 
-from pipeline import broll, scene_fill
+from pipeline import broll, dedupe, scene_fill
 from pipeline.config import Settings
 from pipeline.workspace import Workspace
 
@@ -32,9 +32,13 @@ def run(monkeypatch, tmp_path, lengths, results, download=None, settings=None):
 def test_short_clip_gets_an_unused_fill_clip(monkeypatch, tmp_path):
     ws, records = run(monkeypatch, tmp_path, {"scene_01.mp4": 2.0, "scene_02.mp4": 20.0},
                       [clip(1), clip(2), clip(3)])
-    assert records[0]["fill"] == {"provider": "pexels", "video_id": "2", "author": "Author", "keyword": "ocean",
-                                  "page_url": "https://www.pexels.com/video/2/",
-                                  "license_url": "https://www.pexels.com/license/"}
+    fill = records[0]["fill"]
+    assert {key: fill[key] for key in ("provider", "video_id", "author", "keyword", "page_url",
+                                       "license_url")} == {
+        "provider": "pexels", "video_id": "2", "author": "Author", "keyword": "ocean",
+        "page_url": "https://www.pexels.com/video/2/",
+        "license_url": "https://www.pexels.com/license/"}
+    assert dedupe.valid_signature(fill["signature"])
     assert ws.path("clips/fill_01.mp4").is_file()
     # The fill clip is never reused as another scene's footage.
     assert records[1]["video_id"] == "3" and "fill" not in records[1]

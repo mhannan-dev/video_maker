@@ -87,6 +87,6 @@
 
 ## 9. Integration verification
 
-- [ ] 9.1 Run the full `pytest` from `fast_api/` with FFmpeg on PATH (integration included), and `npm test`, `npm run lint`, `npx tsc --noEmit -p .` and `npm run build` from `web/`. Verify all pass and record the counts.
+- [x] 9.1 Run the full `pytest` from `fast_api/` with FFmpeg on PATH (integration included), and `npm test`, `npm run lint`, `npx tsc --noEmit -p .` and `npm run build` from `web/`. Verify all pass and record the counts. (2026-12-06: full pytest with FFmpeg and integration: 1251 passed, 1 skipped (PostgreSQL Compose test: Docker Desktop not running); `npm test` 120 passed; `npm run lint` and `npx tsc --noEmit -p .` clean; `npm run build` passed as part of `npx playwright test` (16 passed, FFmpeg on PATH))
 - [x] 9.2 Run `openspec validate add-custom-media-uploads --strict` and `openspec validate --all --strict`. Verify both pass.
 - [ ] 9.3 Human review: make one real review-style video (own script, own recording, two own product clips, one with sound kept) and one documentary-style video (own script, TTS, one own clip, stock for the rest). Watch both, and confirm scene timing, clip framing, sound levels, subtitles and credits. Record the findings.

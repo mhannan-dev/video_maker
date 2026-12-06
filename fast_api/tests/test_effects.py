@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from pipeline import broll, cli
+from pipeline import broll, cli, dedupe
 from pipeline.config import Settings
 from pipeline.effects import (cutaway_path, key_phrase, motion_filter, public_cutaway,
                               scene_command, source_cutaways, write_key_text)
@@ -213,3 +213,34 @@ def test_cutaway_can_use_a_coverr_candidate(monkeypatch, tmp_path):
         voiceover_enabled=False, coverr_api_key="c"), workspace, records, set())
     assert records[0]["cutaway"]["provider"] == "coverr"
     assert records[0]["cutaway"]["license_id"] == "coverr-license"
+
+
+def test_cutaway_rejects_duplicate_signature_and_uses_the_next(monkeypatch, tmp_path):
+    workspace = Workspace.create(tmp_path, "effects-history")
+    first = broll.Clip("pexels", "2", credit()["page_url"], "Creator", "waves",
+                       "https://private.test/2", 1280, 720)
+    second = broll.Clip("pexels", "3", credit("3")["page_url"], "Creator", "waves",
+                        "https://private.test/3", 1280, 720)
+    old_signature = {"v": 1, "hashes": ["a" * 16, "b" * 16, "c" * 16]}
+    new_signature = {"v": 1, "hashes": ["d" * 16, "e" * 16, "f" * 16]}
+    monkeypatch.setattr(broll, "stock_providers",
+                        lambda settings: (("key", lambda *args: [first, second]),))
+    monkeypatch.setattr(broll, "fetch_visual",
+                        lambda clip, target: target.write_bytes(clip.video_id.encode()))
+    monkeypatch.setattr("pipeline.effects.probe",
+                        lambda path: {"streams": [{"codec_type": "video",
+                                                   "width": 1280, "height": 720}]})
+    monkeypatch.setattr(dedupe, "signature_for", lambda target, duration=None:
+                        old_signature if target.read_bytes() == b"2" else new_signature)
+    session = dedupe.DedupeSession(dedupe.History([
+        {"provider": "old", "video_id": "old", "used_at": 10,
+         "signature": old_signature}]))
+    records = [{"kind": "video"}]
+
+    source_cutaways({"scenes": [{"visual_keyword": "ocean", "cutaway_keyword": "waves"}]},
+                    Settings(effects_mode="subtle", target_duration=10), workspace, records,
+                    {("pexels", "main")}, dedupe=session)
+
+    assert records[0]["cutaway"]["video_id"] == "3"
+    assert records[0]["cutaway"]["signature"] == new_signature
+    assert "repeated" not in records[0]["cutaway"]

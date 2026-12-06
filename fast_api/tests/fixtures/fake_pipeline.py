@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--no-burn-subtitles", action="store_false", dest="burn_subtitles", default=True)
     parser.add_argument("--random-bgm", action="store_true")
     parser.add_argument("--no-bgm", action="store_true")
+    parser.add_argument("--history", type=Path)
     args = parser.parse_args()
     workspace = Workspace(args.resume)
     workspace.ensure_dirs()
@@ -134,6 +135,13 @@ def main():
                 output_dir.mkdir(parents=True, exist_ok=True)
                 output = workspace.output_path(output_dir)
                 shutil.copyfile(Path(__file__).with_name("fake_video.mp4"), output)
+                # Like the real render step: credits are written next to the video.
+                from pipeline.media_credits import music_credit, write_media_credits
+                root = Path(os.environ.get("VIDEO_MAKER_ROOT", "."))
+                track = "" if args.no_bgm or args.random_bgm else (args.bgm or "")
+                title, attribution = music_credit(root / "assets/bgm", track)
+                records = read_json(workspace.sources) if workspace.sources.is_file() else []
+                write_media_credits(records, output.with_suffix(".credits.txt"), title, attribution)
                 if not args.no_subtitles and args.voiceover_enabled:
                     atomic_write(workspace.output_srt(output_dir), workspace.subtitles.read_text(encoding="utf-8"))
                 # A sample quality report so the studio and e2e tests have a warning to show.

@@ -43,6 +43,11 @@ The pipeline SHALL select an open-provider candidate only when its item-level me
 - **WHEN** an item's license is missing, unrecognized, non-commercial, or otherwise fails the commercial-use policy
 - **THEN** it is skipped as if the provider returned no result
 
+#### Scenario: Internet Archive accepts public-domain items only
+- **WHEN** an Internet Archive item declares CC BY, CC BY-SA or any licence other than CC0 or Public Domain
+- **THEN** it is not selected, because Archive does not verify uploader declarations; Wikimedia Commons items with those licences remain eligible
+- **AND** credits for a selected Archive item tell the creator to verify its public-domain status before publishing
+
 ### Requirement: Preserve provenance and provider ordering
 Selected media SHALL retain its originating provider and item identity, and provider failures or omissions SHALL NOT change the current Pexels/Pixabay/Unsplash precedence or fail a job while another eligible candidate exists.
 

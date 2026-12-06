@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, Response
-from .jobs import JobStore, scrub
+from .jobs import JobStore, public_licence, scrub
 from .runner import JobRunner
 from .options import OptionService, bgm_files
 from dataclasses import replace
@@ -533,6 +533,7 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             if not isinstance(item,dict):
                 continue
             source = {key:value for key,value in item.items() if key in fields}
+            source.update(public_licence(item))
             # Records written before visual fallbacks have no kind; they are videos.
             source.setdefault("kind", "video")
             ranking = public_ranking(item.get("ranking"))
@@ -581,6 +582,25 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             raise HTTPException(404, "Video not available")
         return FileResponse(path, media_type="video/mp4", filename=path.name,
             content_disposition_type="attachment" if download else "inline")
+
+    @application.get("/api/jobs/{job_id}/credits")
+    def credits(job_id: str, context: AuthContext = Depends(current_auth)):
+        """Paste-ready media credits for a finished video, under the same rules as /video."""
+        job = job_or_404(job_id, context.workspace_id)
+        filename = job.output_file
+        if job.status != "succeeded" or not filename or Path(filename).name != filename:
+            raise HTTPException(404, "Credits not available")
+        if not store.output_is_unique(job.id, filename):
+            raise HTTPException(404, "Credits not available")
+        base = (root / "output").resolve()
+        path = (base / filename).with_suffix(".credits.txt").resolve()
+        if path.parent != base or not path.is_file():
+            raise HTTPException(404, "Credits not available")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            raise HTTPException(404, "Credits not available") from None
+        return Response(text, media_type="text/plain; charset=utf-8")
 
     @application.get("/api/jobs/{job_id}/subtitles")
     def subtitles(job_id: str, context: AuthContext = Depends(current_auth)):

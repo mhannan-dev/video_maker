@@ -223,9 +223,12 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
     output_dir = project_root / "output"
     render_options = workspace_fingerprint(settings, workspace)
     if stages is None:
+        broll_stage = (lambda: source_broll(read_json(workspace.script), settings, workspace)
+                       if history is None else
+                       lambda: source_broll(read_json(workspace.script), settings, workspace, history=history))
         stages = {
             "script": lambda: generate_script(topic, settings, workspace),
-            "broll": lambda: source_broll(read_json(workspace.script), settings, workspace, history=history),
+            "broll": broll_stage,
             "voiceover": lambda: voiceover(read_json(workspace.script), settings, workspace),
             "subtitles": lambda: transcribe(settings, workspace),
             "render": lambda: render_video(read_json(workspace.script), settings, workspace,
@@ -345,10 +348,14 @@ def main(argv=None, project_root=None):
                 logger.info("Using your voice recording, so voiceover is on")
                 settings = Settings.load(root / ".env", {**settings_overrides(args), "voiceover_enabled": True})
             # script.json already exists, so the script stage counts as done on resume.
+            if history is None:
+                return run_pipeline(script["title"], settings, workspace, root, True, args.cleanup)
             return run_pipeline(script["title"], settings, workspace, root, True, args.cleanup,
                                 history=history)
         else:
             workspace = Workspace.create(root / "assets/temp", args.topic)
+        if history is None:
+            return run_pipeline(args.topic, settings, workspace, root, bool(args.resume), args.cleanup)
         return run_pipeline(args.topic, settings, workspace, root, bool(args.resume), args.cleanup,
                             history=history)
     except Exception as error:

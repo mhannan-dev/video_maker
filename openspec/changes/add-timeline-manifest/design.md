@@ -99,6 +99,8 @@ There is one renderer for the plain and effects modes:
 
 **Match rule.** Two clips match when at least 2 of their 3 frame pairs have a Hamming distance of 10 or less. Comparing in both directions and taking the best alignment (frame offset 0 or ±1 position) handles different trims of the same footage.
 
+**Low-detail frames (added 2026-12-06).** Fog, night and fade frames hash alike whatever they show. A frame is low-detail when its 9x8 grey levels span 12 or fewer, when at least 32 of its 64 neighbour pairs differ by 1 or less, or when its hash has 4 or fewer set or unset bits. Low-detail frames are left out of the pairs; a clip needs 2 detailed pairs to match on looks, otherwise only provider-ID checks apply. The signature lists them in an optional `"low": [indexes]` field (still `v:1`); older history rows fall back to the bit-count test. On 27 real fog/night clips this removed 3 false matches (for example Pexels 29725268 vs 29615708) and kept the 8 same-series matches.
+
 **Where it runs.** After each candidate download in:
 - standard sourcing
 - intelligent sourcing

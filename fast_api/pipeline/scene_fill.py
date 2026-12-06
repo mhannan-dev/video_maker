@@ -2,6 +2,7 @@
 import logging
 
 from . import dedupe as dedupe_module
+from . import licences
 from .media import probe
 
 logger = logging.getLogger(__name__)
@@ -234,6 +235,7 @@ def attach_fill(record, clip, scene, script, index, settings, workspace, used, r
                                  "keyword": candidate.keyword,
                                  "license_name": candidate.license_name,
                                  "license_id": candidate.license_id,
+                                 "license_version": candidate.license_version,
                                  "attribution": candidate.attribution,
                                  "library_file": candidate.library_file,
                                  "license_url": candidate.license_url or LICENSE_URLS.get(candidate.provider, ""),
@@ -252,6 +254,9 @@ def attach_fill(record, clip, scene, script, index, settings, workspace, used, r
         seen.add(identity)
         if candidate.kind != "video" or candidate.provider not in FILL_PROVIDERS:
             continue
+        if not licences.allowed_clip(candidate):
+            continue
+        licences.ensure(candidate)
         last_used = dedupe.identity_last_used(*identity) if dedupe is not None else None
         if identity in used or last_used is not None:
             if dedupe is not None:

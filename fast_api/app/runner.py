@@ -11,7 +11,7 @@ import threading
 
 from pipeline.config import Settings, redact
 from pipeline.paths import CLI_SCRIPT
-from pipeline.workspace import read_json
+from pipeline.workspace import read_json, write_json
 from .jobs import STEPS, now
 
 
@@ -194,7 +194,7 @@ class JobRunner:
                 job = self.store.get(job_id)
                 if job.status != "queued" or job.queue_generation != generation or self.stop.is_set():
                     return
-                Settings.load(self.store.root / ".env")
+                settings = Settings.load(self.store.root / ".env")
                 if job.options.get("bgm", "random") == "random":
                     # Legacy jobs may still contain an unresolved random choice.
                     # Save the selected track and its credits before launching it.
@@ -206,6 +206,12 @@ class JobRunner:
                     job.options.update(bgm=selected, bgm_attribution=info.get("attribution", ""),
                                        bgm_title=info.get("title", ""))
                 command = self.command_for(job)
+                history_file = self.store.workspace(job.id).path("history.json")
+                history_file.unlink(missing_ok=True)
+                history = self.store.media_history(job.id, settings.dedupe_history_days)
+                if history is not None:
+                    write_json(history_file, history)
+                    command += ["--history", str(history_file)]
                 job.status, job.updated_at = "running", now()
                 job.attempts.append({"started_at": now(), "ended_at": None, "exit_code": None})
                 self.store.save(job)
@@ -233,10 +239,7 @@ class JobRunner:
                             source_records = read_json(workspace.sources)
                             if not isinstance(source_records, list):
                                 raise ValueError("Invalid source records in workspace")
-                            from pipeline.media_credits import write_media_credits
-                            write_media_credits(source_records, output.with_suffix(".credits.txt"),
-                                job.options.get("bgm_title", ""), job.options.get("bgm_attribution", ""))
-                            self.store.replace_sources(job.id, source_records)
+                            self.store.replace_sources(job.id, source_records, record_usage=True)
                     else:
                         job.status = "failed"
                         job.failed_step = job.failed_step or next((s for s in STEPS if job.steps[s] == "running"), "preflight")

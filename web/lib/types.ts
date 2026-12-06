@@ -53,6 +53,6 @@ export interface StudioOptions {
 }
 export interface StatusItem {name:string; ok:boolean; hint:string; required:boolean; required_for?:("voiceover"|"subtitles")[]}
 export interface CutawaySource {provider:string;video_id:string;page_url:string;author:string;keyword:string;license_url:string}
-export interface Source {cutaway?:CutawaySource; fill?:CutawaySource; scene_index:number; kind?:"video"|"photo"|"card"; provider:string; video_id:string; page_url:string; author:string; keyword:string; license_url?:string; model?:string; generation_mode?:"image"|"video"; ranking?:MediaRanking}
+export interface Source {cutaway?:CutawaySource; fill?:CutawaySource; scene_index:number; kind?:"video"|"photo"|"card"; provider:string; video_id:string; page_url:string; author:string; keyword:string; license_url?:string; license_id?:string; license_version?:string; license_name?:string; attribution?:string; model?:string; generation_mode?:"image"|"video"; ranking?:MediaRanking}
 export interface QaCheck {id:"duration"|"black_frames"|"frozen_frames"|"silence"|"loudness"|"true_peak"|"caption_timing"|"held_scene"; ok:boolean; message:string; details?:{start?:number; end?:number; scene?:number; value?:number; expected?:number; limit?:number}}
 export interface QaReport {version:1; status:"passed"|"warnings"|"unavailable"; created_at:string; checks:QaCheck[]; reason?:string}

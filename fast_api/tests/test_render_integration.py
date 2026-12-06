@@ -290,3 +290,40 @@ def test_real_render_mixes_video_photo_and_bangla_card(tmp_path):
     card = _frame_bytes(ws.path("render/scene_03.mp4"), 1.5, "180x320")
     assert len(set(card)) > 1, "the card must show text, not only its background"
     assert any(call[call.index("-c") + 1] == "copy" for call in calls if "concat" in call)
+
+
+def test_swapping_a_clip_in_the_manifest_rerenders_only_that_scene(tmp_path):
+    """Timeline task 1.5: edit timeline.json, resume, and only scene 2 changes."""
+    from pipeline.render import workspace_fingerprint
+    from pipeline.workspace import read_json
+    if not (ffmpeg_available() and ffprobe_available()):
+        pytest.skip("FFmpeg + ffprobe required")
+    ws = Workspace.create(tmp_path / "temp", "swap")
+    script = {"title": "Swap Test", "scenes": [{}, {}]}
+    write_json(ws.script, script)
+    write_json(ws.sources, [{"scene_index": 1}, {"scene_index": 2}])
+    write_json(ws.durations, [1.0, 1.0])
+    for path, colour in ((ws.clip(1), "red"), (ws.clip(2), "blue"), (ws.path("clips/swap.mp4"), "lime")):
+        run_ffmpeg(["-f", "lavfi", "-i", f"color=c={colour}:size=320x180:rate=25", "-t", "1",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)])
+    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "2", str(ws.voiceover)])
+    settings = Settings(output_resolution="720p", frame_rate=25, bgm_disabled=True, subtitles_enabled=False)
+    out = tmp_path / "out"
+    first = render_video(script, settings, ws, out, tmp_path / "bgm", tmp_path / "fonts")
+    before = (_frame_rgb(first, 0.5, "32x18"), _frame_rgb(first, 1.5, "32x18"))
+    assert ws.done("render", out, render_options=workspace_fingerprint(settings, ws))
+
+    manifest = read_json(ws.timeline)
+    manifest["scenes"][1]["layers"][0]["file"] = "clips/swap.mp4"
+    write_json(ws.timeline, manifest)
+    assert not ws.done("render", out, render_options=workspace_fingerprint(settings, ws))
+    assert ws.done("script") and ws.done("broll")
+
+    second = render_video(script, settings, ws, out, tmp_path / "bgm", tmp_path / "fonts")
+    after = (_frame_rgb(second, 0.5, "32x18"), _frame_rgb(second, 1.5, "32x18"))
+    assert read_json(ws.timeline)["scenes"][1]["layers"][0]["file"] == "clips/swap.mp4"
+    assert max(abs(a - b) for a, b in zip(before[0], after[0])) <= 3, "scene 1 must be unchanged"
+    centre = (9 * 32 + 16) * 3
+    pixel = after[1][centre:centre + 3]
+    assert pixel[1] > 200 and pixel[0] < 60 and pixel[2] < 60, "scene 2 must show the swapped green clip"
+    assert ws.done("render", out, render_options=workspace_fingerprint(settings, ws))

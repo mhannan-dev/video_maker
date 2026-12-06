@@ -46,7 +46,7 @@ class CreateJob(BaseModel):
     duration: float = Field(default=15, ge=MIN_VIDEO_DURATION_SECONDS, le=MAX_VIDEO_DURATION_SECONDS)
     topic: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_LENGTH)
     format: Literal["landscape", "vertical", "square", "portrait", "cinema"] = "landscape"
-    resolution: Literal["720p", "1080p", "1440p"] = "720p"
+    resolution: Literal["720p", "1080p", "1440p"] = "1080p"
     frame_rate: Literal[24, 25, 30, 60] = 30
     language: Literal["bn", "en"] | None = None
     voice: str | None = Field(default=None, min_length=1, max_length=100)

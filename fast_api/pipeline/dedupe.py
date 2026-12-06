@@ -24,6 +24,16 @@ FRAME_BYTES = GRID_WIDTH * GRID_HEIGHT
 MAX_DISTANCE = 10
 MIN_MATCHES = 2
 SAMPLE_POSITIONS = (0.15, 0.50, 0.85)
+# Low-detail frames (fog, night sky, black fades, smooth gradients) hash to nearly the same
+# value whatever they show, so they say nothing about whether two clips are the same footage.
+# A frame is low-detail when its 9x8 grey pixels span at most LOW_DETAIL_RANGE levels, when at
+# least LOW_DETAIL_TIES of its 64 neighbour pairs differ by at most TIE_LEVELS (a dark or foggy
+# frame with one bright spot), or when its hash has at most LOW_DETAIL_BITS set or unset bits.
+# Such frames are left out of matching; provider-ID checks still catch the same file.
+LOW_DETAIL_RANGE = 12
+LOW_DETAIL_TIES = 32
+TIE_LEVELS = 1
+LOW_DETAIL_BITS = 4
 
 
 class DedupeError(RuntimeError):
@@ -38,7 +48,20 @@ def signature_from_frames(frames: list[bytes]) -> dict:
     """Build a version-1 signature from exactly three 9x8 grayscale frames."""
     if len(frames) != FRAME_COUNT:
         raise DedupeError("A signature needs three frames")
-    return {"v": VERSION, "hashes": [dhash(frame) for frame in frames]}
+    signature = {"v": VERSION, "hashes": [dhash(frame) for frame in frames]}
+    low = [index for index, frame in enumerate(frames) if low_detail(frame)]
+    if low:
+        signature["low"] = low
+    return signature
+
+
+def low_detail(frame: bytes) -> bool:
+    """Whether a 9x8 grey frame is too flat to say which footage it came from."""
+    if max(frame) - min(frame) <= LOW_DETAIL_RANGE:
+        return True
+    ties = sum(abs(frame[row * GRID_WIDTH + column] - frame[row * GRID_WIDTH + column + 1]) <= TIE_LEVELS
+               for row in range(GRID_HEIGHT) for column in range(GRID_WIDTH - 1))
+    return ties >= LOW_DETAIL_TIES
 
 
 def dhash(frame: bytes) -> str:
@@ -67,17 +90,29 @@ def hamming_distance(left: str, right: str) -> int:
     return (int(left, 16) ^ int(right, 16)).bit_count()
 
 
+def informative(signature, index: int) -> bool:
+    """Whether frame `index` carries enough detail to compare (see LOW_DETAIL_RANGE)."""
+    low = signature.get("low")
+    if isinstance(low, list) and index in low:
+        return False
+    bits = int(signature["hashes"][index], 16).bit_count()
+    return LOW_DETAIL_BITS < bits < 64 - LOW_DETAIL_BITS
+
+
 def _aligned_pairs(offset: int) -> list[tuple[int, int]]:
     return [(index, index + offset) for index in range(FRAME_COUNT)
             if 0 <= index + offset < FRAME_COUNT]
 
 
 def matches(left, right) -> bool:
-    """True when at least two aligned frame hashes are within the distance limit."""
+    """True when at least two aligned, detailed frame hashes are within the distance limit.
+
+    Low-detail frames are skipped, so clips made of fog or darkness never match on looks."""
     if not valid_signature(left) or not valid_signature(right):
         return False
     for offset in (0, -1, 1):
-        pairs = _aligned_pairs(offset)
+        pairs = [(a, b) for a, b in _aligned_pairs(offset)
+                 if informative(left, a) and informative(right, b)]
         if len(pairs) < MIN_MATCHES:
             continue
         close = sum(hamming_distance(left["hashes"][a], right["hashes"][b]) <= MAX_DISTANCE
@@ -120,6 +155,21 @@ def signature_for(path: Path | str, duration: float | None = None) -> dict:
     if not isinstance(duration, (int, float)) or duration <= 0:
         raise DedupeError("Clip duration cannot be read")
     return signature_from_frames(_sample_frames(Path(path), float(duration)))
+
+
+def signature_for_image(path: Path | str) -> dict:
+    """Signature for a still photo: its one frame stands for all three sample positions,
+    so a photo matches itself and re-encodes of itself under the same rule as clips."""
+    command = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-frames:v", "1",
+               "-vf", "scale=9:8,format=gray", "-f", "rawvideo", "pipe:1"]
+    try:
+        process = subprocess.run(command, capture_output=True, check=False)
+    except OSError as error:
+        raise DedupeError("FFmpeg is needed to sample photo frames") from error
+    raw = process.stdout or b""
+    if process.returncode != 0 or len(raw) != FRAME_BYTES:
+        raise DedupeError("Photo frame cannot be read")
+    return signature_from_frames([raw] * FRAME_COUNT)
 
 
 def _timestamp(value, fallback=0.0) -> float:

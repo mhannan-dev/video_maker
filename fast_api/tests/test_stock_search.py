@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from pipeline import stock_search as search, broll, cli
+from pipeline import stock_search as search, broll, cli, dedupe
 from pipeline.config import Settings
 from pipeline.stock_embeddings import VectorIndex, normalized, LocalEmbedder
 from pipeline.workspace import Workspace, read_json, write_json
@@ -281,3 +281,19 @@ def test_coverr_joins_the_intelligent_video_pool(tmp_path, monkeypatch):
 
     assert [item.provider for item in result] == ["coverr"]
     assert result[0].ranking is not None
+
+
+def test_intelligent_prefilters_history_and_used_ids(tmp_path, monkeypatch):
+    ws = Workspace.create(tmp_path, "history")
+    monkeypatch.setattr(search, "plan_scene", Mock(return_value={"context": "ocean",
+                                                                "queries": ["ocean"]}))
+    monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[clip(1), clip(2)]))
+    monkeypatch.setattr(broll, "search_pixabay", Mock(return_value=[]))
+    session = dedupe.DedupeSession(dedupe.History([
+        {"provider": "pexels", "video_id": "1", "used_at": 10}]))
+
+    with pytest.raises(RuntimeError, match="No unused footage candidates"):
+        search.intelligent_candidates(
+            {"narration": "ocean"}, 1,
+            Settings(stock_search_mode="intelligent", pexels_api_key="p", pixabay_api_key="q"),
+            ws, {("pexels", "2")}, embedder=FakeEmbedder(), dedupe=session)

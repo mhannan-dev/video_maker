@@ -196,7 +196,8 @@ def test_fingerprint_is_unchanged_without_creator_media(tmp_path):
     from pipeline.render import render_fingerprint, workspace_fingerprint
     settings = Settings()
     plain = Workspace.create(tmp_path, "plain")
-    assert workspace_fingerprint(settings, plain) == render_fingerprint(settings)
+    # A workspace without a manifest yet records that state (legacy runs render once).
+    assert workspace_fingerprint(settings, plain) == {**render_fingerprint(settings), "timeline_sha256": None}
     assert workspace_fingerprint(settings, None) == render_fingerprint(settings)
     kept = creator_workspace(tmp_path / "kept", [(1, True)], voice=True)
     fingerprint = workspace_fingerprint(settings, kept)

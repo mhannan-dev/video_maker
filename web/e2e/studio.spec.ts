@@ -229,3 +229,15 @@ test("a preset and a reviewed script are used for the video",async({page})=>{
   expect(request.format).toBe("vertical");
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
 });
+
+test("a finished job's credits can be copied",async({page,context})=>{
+  await context.grantPermissions(["clipboard-read","clipboard-write"]);
+  await page.getByLabel(/What's your video about/).fill("Credits for a demo video");
+  await page.getByRole("button",{name:"Create video"}).click();
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:/Copy credits/}).click();
+  await expect(page.getByRole("button",{name:/Copied/})).toBeVisible();
+  const copied=await page.evaluate(()=>navigator.clipboard.readText());
+  expect(copied).toContain("Media credits");
+  expect(copied.trim().endsWith("Review the video before publishing.")).toBe(true);
+});

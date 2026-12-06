@@ -7,6 +7,7 @@ import textwrap
 from urllib.parse import urlsplit
 
 from . import dedupe as dedupe_module
+from . import licences
 from .config import redact
 from .media import probe
 from .workspace import atomic_write, read_json
@@ -46,7 +47,7 @@ def public_cutaway(value):
         if parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.username or parsed.password:
             return None
         result[key] = link
-    for key in ("license_name", "license_id", "attribution", "library_file"):
+    for key in ("license_name", "license_id", "license_version", "attribution", "library_file"):
         text = value.get(key, "")
         if not isinstance(text, str) or len(text) > 1000:
             return None
@@ -64,7 +65,7 @@ def public_cutaway(value):
 
 def source_cutaways(script, settings, workspace, records, used, reported=None, dedupe=None):
     """One bounded query per video provider, every other scene, maximum four inserts."""
-    from .broll import stock_providers, fetch_visual, LICENSE_URLS, safe_error_text
+    from .broll import stock_providers, search_unsplash, fetch_visual, LICENSE_URLS, safe_error_text
     from .local_library import search_local
     if settings.effects_mode != "subtle":
         return
@@ -86,6 +87,7 @@ def source_cutaways(script, settings, workspace, records, used, reported=None, d
             if not any(s.get("codec_type") == "video" and min(s.get("width", 0), s.get("height", 0)) >= 90
                        for s in streams):
                 raise ValueError("Cutaway has no usable video stream")
+            licences.ensure(clip)
             signature = None
             if dedupe is not None:
                 try:
@@ -108,7 +110,8 @@ def source_cutaways(script, settings, workspace, records, used, reported=None, d
             used.add((clip.provider, clip.video_id))
             return selected_credit
 
-        providers = [(None, search_local), *stock_providers(settings)[:3]]
+        # Cutaways are videos: every configured provider except the Unsplash photo search.
+        providers = [(None, search_local), *(item for item in stock_providers(settings) if item[1] is not search_unsplash)]
         for key, search in providers:
             if not key and search is not search_local:
                 continue
@@ -118,6 +121,8 @@ def source_cutaways(script, settings, workspace, records, used, reported=None, d
                 logger.warning("Cutaway search unavailable for scene %s: %s", index, safe_error_text(error))
                 continue
             for clip in candidates:
+                if not licences.allowed_clip(clip):
+                    continue
                 identity = (clip.provider, clip.video_id)
                 last_used = dedupe.identity_last_used(*identity) if dedupe is not None else None
                 if identity in used or last_used is not None:

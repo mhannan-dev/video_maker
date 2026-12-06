@@ -406,8 +406,14 @@ def workspace_fingerprint(settings, workspace):
     """Render inputs, creator media and the hash of a matching timeline manifest."""
     from .timeline import expected_sha256
     fingerprint = base_workspace_fingerprint(settings, workspace)
-    if workspace is not None and workspace.timeline.is_file():
+    if workspace is None:
+        return fingerprint
+    if workspace.timeline.is_file():
         fingerprint["timeline_sha256"] = expected_sha256(workspace, settings)
+    elif not workspace.path("pruned.json").is_file():
+        # A legacy run rendered before manifests existed: render once to build one.
+        # Pruned workspaces no longer hold their clips, so they keep their old fingerprint.
+        fingerprint["timeline_sha256"] = None
     return fingerprint
 
 
@@ -680,6 +686,18 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
     return manifest
 
 
+def write_credits(workspace, output, bgm_dir, music):
+    """The single writer of `output/<stem>.credits.txt` (CLI and API runs alike)."""
+    from .media_credits import music_credit, write_media_credits
+    try:
+        records = read_json(workspace.sources) if workspace.sources.is_file() else []
+    except (OSError, ValueError):
+        records = []
+    title, attribution = music_credit(bgm_dir, music["track"] if music else "")
+    return write_media_credits(records if isinstance(records, list) else [],
+                               output.with_suffix(".credits.txt"), title, attribution)
+
+
 def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
     """Build or reuse the render manifest, then execute only its recorded choices."""
     if not ffmpeg_available():
@@ -815,6 +833,7 @@ def render_from_timeline(manifest, settings, workspace, output_dir, bgm_dir):
         srt_source = workspace.path("render/subs.srt")
         if srt_source.is_file():
             atomic_write(workspace.output_srt(output_dir), srt_source.read_text(encoding="utf-8"))
+    write_credits(workspace, output, bgm_dir, music)
     from .qa import run_quality_checks
     run_quality_checks(workspace, output, audio_duration, has_audio=bool(voiceover or bgm or clip_bed),
                        narration=bool(voiceover),

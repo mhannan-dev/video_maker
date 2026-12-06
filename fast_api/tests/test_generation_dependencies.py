@@ -7,7 +7,7 @@ import pytest
 from pipeline import cli
 from pipeline.config import Settings
 from pipeline.fingerprints import narration_options, caption_options, speech_inputs, caption_inputs
-from pipeline.render import render_fingerprint
+from pipeline.render import render_fingerprint, workspace_fingerprint
 from pipeline.workspace import Workspace, write_json, atomic_write
 
 
@@ -57,7 +57,8 @@ def stages_for(ws, tmp_path, settings):
         if settings.subtitles_enabled:
             # The real render writes the sidecar SRT next to the video.
             atomic_write(ws.output_srt(tmp_path/"output"), "new captions")
-        ws.set_render_fingerprint(render_fingerprint(settings))
+        # Like render_video: the stored fingerprint includes the timeline state.
+        ws.set_render_fingerprint(workspace_fingerprint(settings, ws))
     stages["render"].side_effect = render
     return stages
 
