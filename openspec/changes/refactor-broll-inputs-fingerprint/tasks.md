@@ -19,6 +19,6 @@
 
 ## 4. Verification
 
-- [ ] 4.1 Run the full `pytest` from `fast_api/` with FFmpeg on PATH (integration tests included), and `openspec validate refactor-broll-inputs-fingerprint --strict`. Verify both pass and record the counts.
+- [x] 4.1 Run the full `pytest` from `fast_api/` with FFmpeg on PATH (integration tests included), and `openspec validate refactor-broll-inputs-fingerprint --strict`. Verified: 1112 passed, 1 skipped; strict validation passed.
 - [ ] 4.2 Manual resume check on a copy of one real finished workspace from `assets/temp/` (copy it to a scratch folder first; never modify the original). With the same `.env`, confirm that `done("broll")` and `render_matches()` are both true under the refactored code. Record the result.
   - Note: Existing finished workspaces in `assets/temp/` predate the `ai_generation`, `visual_fallbacks` and `frame_fit` fields. For those workspaces, `done("broll")` and `render_matches()` are false both before and after this refactor, so this manual check cannot establish reuse compatibility for them.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 import logging
+import math
 import os
 import re
 import traceback
@@ -13,15 +14,19 @@ from typing import Any, Iterable, Mapping
 from dotenv import dotenv_values
 
 from .languages import resolve
+from .paths import PROJECT_ROOT
 
 _secrets: set[str] = set()
 
 _INT_FIELDS = {"sub_font_size", "script_attempts", "sub_max_words", "temp_retention_days",
                "stock_max_queries", "stock_max_candidates", "stock_min_short_side",
                "replicate_timeout_seconds", "ai_max_scenes", "piper_download_timeout_seconds",
-               "log_retention_days"}
-_FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap", "clip_audio_volume"}
-_SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key",
+               "log_retention_days", "dedupe_history_days"}
+_FLOAT_FIELDS = {"target_duration", "bgm_volume", "scene_gap", "clip_audio_volume",
+                "local_footage_min_match"}
+MIN_VIDEO_DURATION_SECONDS = 5
+MAX_VIDEO_DURATION_SECONDS = 20
+_SECRET_FIELDS = ("deepseek_api_key", "pexels_api_key", "pixabay_api_key", "coverr_api_key",
                   "unsplash_access_key", "unsplash_secret_key", "elevenlabs_api_key",
                   "replicate_api_token")
 _OUTPUT_RESOLUTIONS = {"720p": 720, "1080p": 1080, "1440p": 1440}
@@ -106,9 +111,10 @@ class SecretFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            if isinstance(record.msg, str):
-                record.msg = redact(record.msg)
-            record.args = self._redact_argument(record.args)
+            # Render the message so secrets inside any argument (exceptions, objects) are masked too.
+            message = record.getMessage()
+            record.msg = redact(message)
+            record.args = None
             if record.exc_info:
                 record.exc_text = redact(
                     "".join(traceback.format_exception(*record.exc_info))
@@ -195,6 +201,7 @@ class Settings:
     deepseek_api_key: str = ""
     pexels_api_key: str = ""
     pixabay_api_key: str = ""
+    coverr_api_key: str = ""
     unsplash_access_key: str = ""
     unsplash_secret_key: str = ""
     elevenlabs_api_key: str = ""
@@ -222,7 +229,7 @@ class Settings:
     elevenlabs_model_id_bn: str = ""
     whisper_model: str = "base"
     language: str = "bn"
-    target_duration: float = 60
+    target_duration: float = 15
     video_format: str = "landscape"
     output_resolution: str = "1080p"
     frame_rate: int = 30
@@ -250,6 +257,8 @@ class Settings:
     stock_max_queries: int = 3
     stock_max_candidates: int = 30
     stock_min_short_side: int = 360
+    local_footage_dir: str = "assets"
+    local_footage_min_match: float = 0.5
     script_attempts: int = 3
     sub_max_words: int = 6
     scene_gap: float = 0.25
@@ -259,6 +268,7 @@ class Settings:
     voiceover_enabled: bool = True
     verify_tts_language: bool = True
     temp_retention_days: int = 20
+    dedupe_history_days: int = 30
     log_level: str = "INFO"
     log_retention_days: int = 14
 
@@ -303,6 +313,22 @@ class Settings:
             value = getattr(self, field)
             if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
                 raise ValueError(f"{field.upper()} must be an integer between {low} and {high}")
+        if not isinstance(self.local_footage_dir, str):
+            raise ValueError("LOCAL_FOOTAGE_DIR must be a path inside the project's assets directory")
+        if self.local_footage_dir.strip():
+            configured_library = Path(self.local_footage_dir).expanduser()
+            if not configured_library.is_absolute():
+                configured_library = PROJECT_ROOT / configured_library
+            assets_root = (PROJECT_ROOT / "assets").resolve()
+            resolved_library = configured_library.resolve()
+            try:
+                resolved_library.relative_to(assets_root)
+            except ValueError as exc:
+                raise ValueError("LOCAL_FOOTAGE_DIR must resolve inside the project's assets directory") from exc
+        match = self.local_footage_min_match
+        if (isinstance(match, bool) or not isinstance(match, (int, float))
+                or not math.isfinite(match) or not 0.1 <= match <= 1.0):
+            raise ValueError("LOCAL_FOOTAGE_MIN_MATCH must be a number between 0.1 and 1.0")
         if not self.voiceover_enabled and self.subtitles_enabled:
             object.__setattr__(self, "subtitles_enabled", False)
         if self.tts_provider not in ("edge", "elevenlabs"):
@@ -330,8 +356,12 @@ class Settings:
             )
         if isinstance(self.frame_rate, bool) or self.frame_rate not in FRAME_RATES:
             raise ValueError(_FRAME_RATE_ERROR.format(self.frame_rate))
-        if self.target_duration <= 0:
-            raise ValueError(f"TARGET_DURATION must be positive, got {self.target_duration}")
+        if (isinstance(self.target_duration, bool)
+                or not MIN_VIDEO_DURATION_SECONDS <= self.target_duration <= MAX_VIDEO_DURATION_SECONDS):
+            raise ValueError(
+                f"TARGET_DURATION must be between {MIN_VIDEO_DURATION_SECONDS} and "
+                f"{MAX_VIDEO_DURATION_SECONDS} seconds, got {self.target_duration}"
+            )
         if self.script_attempts < 1:
             raise ValueError(f"SCRIPT_ATTEMPTS must be >= 1, got {self.script_attempts}")
         if not 1 <= self.sub_max_words <= 8:
@@ -371,6 +401,10 @@ class Settings:
             raise ValueError(
                 f"TEMP_RETENTION_DAYS must be >= 0, got {self.temp_retention_days}"
             )
+        if (isinstance(self.dedupe_history_days, bool)
+                or not isinstance(self.dedupe_history_days, int)
+                or not 0 <= self.dedupe_history_days <= 3650):
+            raise ValueError("DEDUPE_HISTORY_DAYS must be an integer between 0 and 3650")
         if self.bgm_volume < 0:
             raise ValueError(f"BGM_VOLUME must be >= 0, got {self.bgm_volume}")
         if not 0 <= self.clip_audio_volume <= 1:
@@ -434,5 +468,17 @@ class Settings:
             voice = str(values["tts_voice"]).strip()
             if voice and voice.split("-", 1)[0].casefold() != resolve(values["language"]).code:
                 values["tts_voice"] = ""
+
+        # Older local configurations may still request 30 or 60 seconds. Keep
+        # the service bootable while enforcing the new product limit by falling
+        # back to the documented 15-second default. Explicit CLI overrides are
+        # kept intact and rejected by Settings.__post_init__ below.
+        if values["target_duration"] > MAX_VIDEO_DURATION_SECONDS and not (
+            overrides and overrides.get("target_duration") is not None
+        ):
+            logging.getLogger(__name__).warning(
+                "Configured TARGET_DURATION exceeds the 20-second product limit; using 15 seconds"
+            )
+            values["target_duration"] = 15
 
         return cls(**values)

@@ -17,8 +17,11 @@ STANDARD = {"mode": "standard", "ranking_version": 1}
 CARD_COLOURS = {"card_background": "#1F2433", "card_text_color": "#FFFFFF"}
 
 
-def providers(pexels=False, pixabay=False, unsplash=False):
-    return {"pexels": pexels, "pixabay": pixabay, "unsplash": unsplash}
+def providers(pexels=False, pixabay=False, coverr=None, unsplash=False):
+    found = {"pexels": pexels, "pixabay": pixabay, "unsplash": unsplash}
+    if coverr is not None:
+        found["coverr"] = coverr
+    return found
 
 
 # name -> (settings, providers, visual_fallbacks, ai_generation, search or None for search_options, extra)
@@ -33,6 +36,9 @@ CASES = {
     "ai_image": (dict(visual_generation_mode="image", replicate_api_token="r", unsplash_access_key="u"),
                  providers(unsplash=True), {"cards": True, "keyword": None, "photos": True},
                  {**AI_OFF, "configured": True, "mode": "image"}, STANDARD, {}),
+    "coverr_video": (dict(coverr_api_key="c"),
+                     providers(coverr=True), {"cards": True, "keyword": None, "photos": True},
+                     AI_OFF, STANDARD, {}),
 }
 FINGERPRINT_KEYS = {"ai_generation", "bgm_disabled", "bgm_file", "bgm_volume", "captions", "fill_version",
                     "frame_fit", "frame_rate", "narration", "output_resolution", "stock_search",

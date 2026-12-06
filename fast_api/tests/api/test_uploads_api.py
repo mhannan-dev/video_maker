@@ -1,5 +1,6 @@
 import pytest
 
+from pipeline import custom_media
 from app import uploads
 from tests.api.test_api import client, wait_job  # noqa: F401  (pytest fixture and helper)
 
@@ -13,7 +14,7 @@ def probed(kind="clip"):
 
 @pytest.fixture(autouse=True)
 def fake_probe(monkeypatch):
-    monkeypatch.setattr(uploads, "probe", lambda path: probed("voice" if str(path).endswith("voice") else "clip"))
+    monkeypatch.setattr(custom_media, "probe", lambda path: probed("voice" if str(path).endswith("voice") else "clip"))
 
 
 def upload(client, kind="clip", filename="product.mp4", body=b"media-bytes", **kwargs):
@@ -35,7 +36,7 @@ def test_upload_validation_locations(client, monkeypatch):
     assert wrong_kind.status_code == 422 and wrong_kind.json()["detail"][0]["loc"] == ["query", "kind"]
     wrong_name = upload(client, filename="notes.txt")
     assert wrong_name.status_code == 422 and wrong_name.json()["detail"][0]["loc"] == ["query", "filename"]
-    monkeypatch.setattr(uploads, "probe", lambda path: {"streams": [{"codec_type": "audio"}],
+    monkeypatch.setattr(custom_media, "probe", lambda path: {"streams": [{"codec_type": "audio"}],
                                                         "format": {"duration": "3"}})
     silent_picture = upload(client)
     assert silent_picture.status_code == 422

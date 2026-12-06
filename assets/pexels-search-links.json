@@ -1,0 +1,42 @@
+{
+  "source": "Pexels official search pages",
+  "collected_at": "2026-12-05",
+  "scope": "Search-page links only; no automated result scraping or media downloads.",
+  "official_api": {
+    "photos_endpoint": "https://api.pexels.com/v1/search",
+    "videos_endpoint": "https://api.pexels.com/v1/videos/search",
+    "video_size_filter": {"hd": "small", "full_hd": "medium", "4k": "large"},
+    "photo_size_filter": {"hd_or_better": "small", "recommended": "medium", "largest": "large"},
+    "note": "API calls require an authorized Pexels API key. Pexels docs define video sizes as small=HD, medium=Full HD, large=4K; photo sizes as small=4MP, medium=12MP, large=24MP."
+  },
+  "categories": [
+    {
+      "category": "Trade & Logistics",
+      "queries": [
+        {"query": "cargo ship", "videos": "https://www.pexels.com/search/videos/cargo%20ship/", "photos": "https://www.pexels.com/search/cargo%20ship/"},
+        {"query": "container port", "videos": "https://www.pexels.com/search/videos/container%20port/", "photos": "https://www.pexels.com/search/container%20port/"},
+        {"query": "logistics warehouse", "videos": "https://www.pexels.com/search/videos/logistics%20warehouse/", "photos": "https://www.pexels.com/search/logistics%20warehouse/"},
+        {"query": "supply chain", "videos": "https://www.pexels.com/search/videos/supply%20chain/", "photos": "https://www.pexels.com/search/supply%20chain/"}
+      ]
+    },
+    {
+      "category": "Finance & Economy",
+      "queries": [
+        {"query": "stock market chart", "videos": "https://www.pexels.com/search/videos/stock%20market%20chart/", "photos": "https://www.pexels.com/search/stock%20market%20chart/"},
+        {"query": "candlestick chart", "videos": "https://www.pexels.com/search/videos/candlestick%20chart/", "photos": "https://www.pexels.com/search/candlestick%20chart/"},
+        {"query": "counting money", "videos": "https://www.pexels.com/search/videos/counting%20money/", "photos": "https://www.pexels.com/search/counting%20money/"},
+        {"query": "banking", "videos": "https://www.pexels.com/search/videos/banking/", "photos": "https://www.pexels.com/search/banking/"},
+        {"query": "cryptocurrency", "videos": "https://www.pexels.com/search/videos/cryptocurrency/", "photos": "https://www.pexels.com/search/cryptocurrency/"}
+      ]
+    },
+    {
+      "category": "Business & Corporate",
+      "queries": [
+        {"query": "corporate meeting", "videos": "https://www.pexels.com/search/videos/corporate%20meeting/", "photos": "https://www.pexels.com/search/corporate%20meeting/"},
+        {"query": "data analytics", "videos": "https://www.pexels.com/search/videos/data%20analytics/", "photos": "https://www.pexels.com/search/data%20analytics/"},
+        {"query": "office teamwork", "videos": "https://www.pexels.com/search/videos/office%20teamwork/", "photos": "https://www.pexels.com/search/office%20teamwork/"},
+        {"query": "skyscraper city", "videos": "https://www.pexels.com/search/videos/skyscraper%20city/", "photos": "https://www.pexels.com/search/skyscraper%20city/"}
+      ]
+    }
+  ]
+}

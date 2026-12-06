@@ -52,6 +52,14 @@ def validate_script(data, target_words=None, scene_range=None):
 
 
 def generate_script(topic, settings, workspace, client=None):
+    """Compose a script for the topic and save it to the workspace."""
+    script = compose_script(topic, settings, client=client)
+    write_json(workspace.script, script)
+    return script
+
+
+def compose_script(topic, settings, client=None):
+    """Ask DeepSeek for a validated script for the topic; nothing is written to disk."""
     if not settings.deepseek_api_key:
         raise ValueError("DEEPSEEK_API_KEY is required")
     client = client or OpenAI(api_key=settings.deepseek_api_key,
@@ -101,7 +109,6 @@ def generate_script(topic, settings, workspace, client=None):
         except (json.JSONDecodeError, TypeError):
             errors = ["script: response is not valid JSON"]
         if not errors:
-            write_json(workspace.script, script)
             return script
         if attempt + 1 < settings.script_attempts:
             messages.append({"role": "user", "content": "Correct these validation errors: " + "; ".join(errors)})

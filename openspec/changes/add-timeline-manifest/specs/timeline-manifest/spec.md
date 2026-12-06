@@ -11,7 +11,7 @@ The render step SHALL write a timeline manifest to the run workspace before rend
 - the canvas: width, height, frame rate and format
 - the total duration
 - for each scene, in order: its start time, its duration and its media layers
-- the audio: voiceover, music, music volume and ducking
+- the audio: voiceover, optional creator clip-sound bed and volume, music, music volume and ducking
 - the captions: file and style
 
 #### Scenario: New render

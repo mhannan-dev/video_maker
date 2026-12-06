@@ -8,14 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from pipeline.media import probe
+from pipeline.custom_media import MEDIA_LIMITS, MediaError, check_extension, check_media
 from pipeline.workspace import read_json, write_json
 
-LIMITS = {
-    # kind: (max bytes, max seconds, allowed extensions, required stream)
-    "clip": (300 * 1024 * 1024, 600.0, (".mp4", ".mov", ".webm"), "video"),
-    "voice": (100 * 1024 * 1024, 900.0, (".mp3", ".wav", ".m4a"), "audio"),
-}
+LIMITS = MEDIA_LIMITS  # Shared with the CLI so both accept the same files.
 UPLOAD_ID = re.compile(r"^[0-9a-f]{32}$")
 WORKSPACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PUBLIC_FIELDS = ("id", "kind", "filename", "size_bytes", "duration", "width", "height", "has_audio",
@@ -55,12 +51,10 @@ class UploadStore:
         name = filename if isinstance(filename, str) else ""
         if not name or len(name) > 255 or "/" in name or "\\" in name or name in {".", ".."}:
             raise UploadError("Give the file's name", loc=("query", "filename"))
-        extension = Path(name).suffix.lower()
-        allowed = LIMITS[kind][2]
-        if extension not in allowed:
-            label = "video clip" if kind == "clip" else "voice recording"
-            raise UploadError(f"Choose a {label} file ({', '.join(allowed)})", loc=("query", "filename"))
-        return extension
+        try:
+            return check_extension(kind, name)
+        except MediaError as error:
+            raise UploadError(str(error), loc=("query", "filename")) from None
 
     async def receive(self, workspace_id, kind, filename, chunks):
         """Stream chunks to a staged file, then probe and record it. Never leaves a partial file."""
@@ -83,31 +77,10 @@ class UploadStore:
             part.unlink(missing_ok=True)
 
     def finalize(self, workspace_id, upload_id, kind, filename, extension, part, size):
-        max_bytes, max_seconds, _allowed, stream_type = LIMITS[kind]
-        if size <= 0:
-            raise UploadError("The file is empty")
-        if size > max_bytes:
-            raise UploadError(f"Choose a file smaller than {max_bytes // (1024 * 1024)} MB", status=413)
         try:
-            metadata = probe(part)
-        except Exception:
-            raise UploadError("The file could not be read as media") from None
-        streams = metadata.get("streams") or []
-        video = next((item for item in streams if item.get("codec_type") == "video"
-                      and (item.get("disposition") or {}).get("attached_pic") != 1), None)
-        has_audio = any(item.get("codec_type") == "audio" for item in streams)
-        if stream_type == "video" and video is None:
-            raise UploadError("This clip has no video picture")
-        if stream_type == "audio" and not has_audio:
-            raise UploadError("This recording has no sound")
-        try:
-            duration = float((metadata.get("format") or {}).get("duration"))
-        except (TypeError, ValueError):
-            raise UploadError("The file's length could not be read") from None
-        if not duration > 0:
-            raise UploadError("The file's length could not be read")
-        if duration > max_seconds:
-            raise UploadError(f"Choose a file no longer than {int(max_seconds // 60)} minutes")
+            duration, video, has_audio = check_media(kind, part, size)
+        except MediaError as error:
+            raise UploadError(str(error), status=413 if error.too_large else 422) from None
         folder = self.folder(workspace_id)
         target = folder / f"{upload_id}{extension}"
         os.replace(part, target)
@@ -170,8 +143,16 @@ class UploadStore:
         target = uploads / source.name
         try:
             os.link(source, target)
+        except FileNotFoundError:
+            # Retention removed an old unused upload after the request was checked.
+            raise UploadError("This upload has expired. Upload the file again.",
+                              loc=("body", "voice_upload_id" if record.get("kind") == "voice" else "scene_clips")) from None
         except OSError:
-            shutil.copyfile(source, target)
+            try:
+                shutil.copyfile(source, target)
+            except FileNotFoundError:
+                raise UploadError("This upload has expired. Upload the file again.",
+                                  loc=("body", "voice_upload_id" if record.get("kind") == "voice" else "scene_clips")) from None
         return f"uploads/{source.name}"
 
     def mark_used(self, workspace_id, upload_id, job_id):

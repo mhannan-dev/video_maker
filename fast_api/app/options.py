@@ -122,7 +122,7 @@ class OptionService:
         music = Path(settings.bgm_file).name if settings.bgm_file and Path(settings.bgm_file).name in files else "random"
         return {"languages":[{"code":code,"name":language.name} for code,language in LANGUAGES.items()],
             "default_language":settings.language, "bgm_files":files,
-            "bgm_metadata":[info for name in files if (info := track_info(self.root, name))], "duration_presets":[10,15,20,30,60],
+            "bgm_metadata":[info for name in files if (info := track_info(self.root, name))], "duration_presets":[10,15,20],
             "stock_search":{"available":local_ready and bool(settings.deepseek_api_key),
                             "embedding_ready":local_ready,"weights":WEIGHTS},
             "visual_generation":{"modes":["off","image","video"],"default":"off",
@@ -186,8 +186,9 @@ class OptionService:
              "required":False},
             {"name":"DeepSeek", "ok":bool(settings.deepseek_api_key), "hint":"Set DEEPSEEK_API_KEY in .env", "required":True},
             {"name":"Stock footage", "ok":bool(settings.pexels_api_key or settings.pixabay_api_key
-                                              or settings.unsplash_access_key or settings.fallback_cards),
-             "hint":"Set PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY, or keep FALLBACK_CARDS enabled",
+                                              or settings.coverr_api_key or settings.unsplash_access_key
+                                              or settings.fallback_cards),
+             "hint":"Set PEXELS_API_KEY, PIXABAY_API_KEY, COVERR_API_KEY or UNSPLASH_ACCESS_KEY, or keep FALLBACK_CARDS enabled",
              "required":not settings.fallback_cards},
             {"name":"FFmpeg", "ok":ffmpeg, "hint":"Install FFmpeg and add its bin directory to PATH", "required":True},
             {"name":"FFmpeg subtitles", "ok":ffmpeg and media.has_subtitles_filter(),

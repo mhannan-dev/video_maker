@@ -5,7 +5,7 @@ import {FieldErrors} from "@/lib/api";
 import type {Job,StatusItem,StudioOptions} from "@/lib/types";
 import * as client from "@/lib/api";
 
-const options:StudioOptions={languages:[{code:"bn",name:"Bangla"},{code:"en",name:"English"}],default_language:"bn",elevenlabs_models:[{model_id:"eleven_multilingual_v2",can_do_text_to_speech:true,languages:["bn","en"],supports_language_code:false}],elevenlabs_model_defaults:{bn:"eleven_multilingual_v2",en:"eleven_multilingual_v2"},bgm_files:["music.mp3"],duration_presets:[10,15,20,30,60],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],format_presets:[{value:"landscape",label:"Landscape",ratio:"16:9",hint:"YouTube & more"},{value:"vertical",label:"Vertical",ratio:"9:16",hint:"Shorts & Reels"},{value:"square",label:"Square",ratio:"1:1",hint:"Social square"},{value:"portrait",label:"Portrait",ratio:"4:5",hint:"Feed portrait"},{value:"cinema",label:"Cinema",ratio:"21:9",hint:"Cinematic widescreen"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:25,label:"25 fps · Broadcast (PAL)"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:60,format:"landscape",resolution:"720p",frame_rate:30,voice:"bn-BD-NabanitaNeural",language:"bn",bgm:"random"},fake_mode:false,
+const options:StudioOptions={languages:[{code:"bn",name:"Bangla"},{code:"en",name:"English"}],default_language:"bn",elevenlabs_models:[{model_id:"eleven_multilingual_v2",can_do_text_to_speech:true,languages:["bn","en"],supports_language_code:false}],elevenlabs_model_defaults:{bn:"eleven_multilingual_v2",en:"eleven_multilingual_v2"},bgm_files:["music.mp3"],duration_presets:[10,15,20],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],format_presets:[{value:"landscape",label:"Landscape",ratio:"16:9",hint:"YouTube & more"},{value:"vertical",label:"Vertical",ratio:"9:16",hint:"Shorts & Reels"},{value:"square",label:"Square",ratio:"1:1",hint:"Social square"},{value:"portrait",label:"Portrait",ratio:"4:5",hint:"Feed portrait"},{value:"cinema",label:"Cinema",ratio:"21:9",hint:"Cinematic widescreen"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:25,label:"25 fps · Broadcast (PAL)"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:15,format:"landscape",resolution:"720p",frame_rate:30,voice:"bn-BD-NabanitaNeural",language:"bn",bgm:"random"},fake_mode:false,
   tts_providers:[{id:"edge",label:"Microsoft Edge TTS",configured:true,default_voice:"bn-BD-NabanitaNeural",default_voices:{bn:"bn-BD-NabanitaNeural",en:"en-US-AriaNeural"},voices:[{provider:"edge",voice_id:"bn-BD-NabanitaNeural",label:"Nabanita",locale:"bn-BD",languages:["bn"],gender:"Female",models:[]},{provider:"edge",voice_id:"en-US-AriaNeural",label:"Aria",locale:"en-US",languages:["en"],gender:"Female",models:[]}]},{id:"elevenlabs",label:"ElevenLabs",configured:true,default_voice:"george-id",default_voices:{bn:"george-id",en:"george-id"},voices:[{provider:"elevenlabs",voice_id:"george-id",label:"George",locale:"",languages:["multilingual"],gender:"Male",models:[]}]}]};
 const base:Job={id:"20261201-153000_test",topic:"Test video",title:null,options:{duration:15,format:"vertical",voice:"en-US-AriaNeural",language:"en",bgm:"none"},status:"running",steps:{script:"done",broll:"done",voiceover:"running",subtitles:"pending",render:"pending"},attempts:[],error:null,failed_step:null,output_file:null,created_at:"2026-12-01T10:00:00Z",updated_at:"2026-12-01T10:00:00Z",source:"ui",resumable:true,queue_position:null,log:[]};
 afterEach(()=>vi.restoreAllMocks());
@@ -111,6 +111,12 @@ test("empty topic is blocked and duration defaults to fifteen",async()=>{
   fireEvent.click(screen.getByRole("button",{name:"Create video"}));
   expect(screen.getByRole("alert")).toHaveTextContent("Tell us");
   expect(request).not.toHaveBeenCalled();
+});
+test("duration prompt is clear and choices stop at twenty seconds",()=>{
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  expect(screen.getByText("How long should the video be?")).toBeInTheDocument();
+  expect(screen.getByRole("radio",{name:/20\s*sec/})).toBeInTheDocument();
+  expect(screen.queryByRole("radio",{name:/30\s*sec|60\s*sec/})).not.toBeInTheDocument();
 });
 test.each(["x","ক","😀"])("topic accepts the 10-second limit after trimming: %s",async(character)=>{
   const request=vi.spyOn(client,"api").mockResolvedValue(base);
@@ -521,7 +527,7 @@ test("an example topic fills the topic box and matching duration",async()=>{
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
   fireEvent.click(screen.getByRole("button",{name:/আম/}));
   expect((screen.getByLabelText(/What's your video about/) as HTMLTextAreaElement).value).toMatch(/^আম নিয়ে ভিডিও।.*মৌসুমের আম খান।$/);
-  expect(screen.getByRole("radio",{name:/60\s*sec/})).toBeChecked();
+  expect(screen.getByRole("radio",{name:/20\s*sec/})).toBeChecked();
   fireEvent.click(screen.getByRole("button",{name:/পিঁপড়ার শক্তি/}));
   expect(screen.getByRole("radio",{name:/15\s*sec/})).toBeChecked();
   fireEvent.click(screen.getByRole("button",{name:"Create video"}));
@@ -559,4 +565,97 @@ test("AI generation defaults off, and an unconfigured provider is flagged withou
   fireEvent.change(screen.getByLabelText("Unmatched scene visuals"),{target:{value:"image"}});
   expect(screen.getByRole("status")).toHaveTextContent(/not configured|text-card fallback/i);
   expect(screen.getByRole("button",{name:"Create video"})).toBeEnabled();
+});
+
+// --- Presets, advanced settings and script review (add-studio-presets-and-script-review) ---
+
+test("a preset fills canvas, length, effects and captions, and each stays editable",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(base);
+  render(<NewVideoForm options={{...options,defaults:{...options.defaults,voiceover_enabled:true}}} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"YouTube Short / Reel"}));
+  expect(screen.getByRole("button",{name:"YouTube Short / Reel"})).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("radio",{name:/^Vertical/})).toBeChecked();
+  expect(screen.getByRole("radio",{name:/15\s*sec/})).toBeChecked();
+  expect(screen.getByLabelText("Video effects")).toHaveValue("subtle");
+  expect(screen.getByLabelText("Caption style")).toHaveValue("highlight");
+  fireEvent.click(screen.getByRole("radio",{name:/10\s*sec/}));
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Ocean waves"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(1));
+  const body=JSON.parse(request.mock.calls[0][1]!.body as string);
+  expect(body).toMatchObject({format:"vertical",duration:10,effects_mode:"subtle",subtitles_enabled:true,subtitle_style:"highlight"});
+});
+
+test("a calm preset turns effects and captions off, picking the nearest allowed length",()=>{
+  render(<NewVideoForm options={{...options,duration_presets:[10,15]}} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Calm documentary"}));
+  expect(screen.getByRole("radio",{name:/^Landscape/})).toBeChecked();
+  expect(screen.getByRole("radio",{name:/15\s*sec/})).toBeChecked();
+  expect(screen.getByLabelText("Video effects")).toHaveValue("off");
+  expect(screen.getByRole("switch",{name:/^Subtitles/})).not.toBeChecked();
+});
+
+test("advanced settings start folded and open by themselves for a setup problem",()=>{
+  const {container,unmount}=render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  const advanced=container.querySelector("details.advanced-settings") as HTMLDetailsElement;
+  expect(advanced.open).toBe(false);
+  expect(advanced).toContainElement(screen.getByLabelText("Video resolution"));
+  expect(advanced).toContainElement(screen.getByLabelText("Frame rate"));
+  expect(advanced).toContainElement(screen.getByLabelText("Stock video search"));
+  expect(advanced).toContainElement(screen.getByLabelText("Unmatched scene visuals"));
+  unmount();
+  const second=render(<NewVideoForm options={{...options,defaults:{...options.defaults,stock_search_mode:"intelligent"},stock_search:{available:false}} as StudioOptions} status={[]} onCreated={vi.fn()}/>);
+  expect((second.container.querySelector("details.advanced-settings") as HTMLDetailsElement).open).toBe(true);
+});
+
+const draft={title:"Salt",scenes:[{narration:"Rivers carry salt.",visual_keyword:"river"},{narration:"The sun leaves it.",visual_keyword:"sun sea"}]};
+
+test("review script first drafts, lets the creator edit, and submits the edited script instead of the topic",async()=>{
+  const request=vi.spyOn(client,"api").mockImplementation(async(path:string)=>path==="/scripts/draft"?draft as never:base as never);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Why the sea is salty"}});
+  fireEvent.click(screen.getByRole("button",{name:"Review script first"}));
+  await screen.findByRole("region",{name:"Review your script"});
+  expect(JSON.parse(request.mock.calls[0][1]!.body as string)).toEqual({topic:"Why the sea is salty",duration:15,language:"bn"});
+  expect(screen.getByText("Set by your script.")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Scene 1 narration"),{target:{value:"  Rivers carry tiny bits of salt.  "}});
+  fireEvent.change(screen.getByLabelText("Scene 2 visual keyword"),{target:{value:"sunlit ocean"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+  expect(request.mock.calls[1][0]).toBe("/jobs");
+  const body=JSON.parse(request.mock.calls[1][1]!.body as string);
+  expect(body.topic).toBeUndefined();
+  expect(body.script).toEqual({title:"Salt",scenes:[{narration:"Rivers carry tiny bits of salt.",visual_keyword:"river"},{narration:"The sun leaves it.",visual_keyword:"sunlit ocean"}]});
+});
+
+test("an empty reviewed scene blocks creation, and removing a scene or editing the topic updates the draft",async()=>{
+  const request=vi.spyOn(client,"api").mockResolvedValue(draft as never);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Salt"}});
+  fireEvent.click(screen.getByRole("button",{name:"Review script first"}));
+  await screen.findByRole("region",{name:"Review your script"});
+  fireEvent.change(screen.getByLabelText("Scene 2 visual keyword"),{target:{value:" "}});
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  expect(await screen.findByText("Give scene 2 a visual keyword.")).toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button",{name:"Remove scene 2"}));
+  expect(screen.queryByLabelText("Scene 2 narration")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Remove scene 1"})).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Salt in rivers"}});
+  expect(screen.queryByRole("region",{name:"Review your script"})).not.toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Review script first"})).toBeInTheDocument();
+});
+
+test("a drafting failure is shown and the topic flow still works",async()=>{
+  const request=vi.spyOn(client,"api").mockImplementation(async(path:string)=>{
+    if(path==="/scripts/draft") throw new Error("Script drafting needs DEEPSEEK_API_KEY. Write your own script instead.");
+    return base as never;
+  });
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Salt"}});
+  fireEvent.click(screen.getByRole("button",{name:"Review script first"}));
+  expect(await screen.findByText(/needs DEEPSEEK_API_KEY/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(request.mock.calls[1][1]!.body as string).topic).toBe("Salt");
 });

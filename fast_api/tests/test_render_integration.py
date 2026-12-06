@@ -11,31 +11,30 @@ pytestmark = pytest.mark.integration
 @pytest.mark.parametrize("narration,music", [(True, True), (False, True), (False, False)])
 def test_real_audio_modes(tmp_path, narration, music):
     """Probe actual outputs, with stale speech and audible source clips present."""
-    from pipeline.timing import write_non_narrated_durations
-
     if not (ffmpeg_available() and ffprobe_available()):
         pytest.skip("FFmpeg + ffprobe required")
     ws = Workspace.create(tmp_path / "temp", "audio-modes")
     script = {"title": "Audio modes", "scenes": [{}, {}, {}]}
     write_json(ws.script, script)
     write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
-    settings = Settings(target_duration=2, frame_rate=25, output_resolution="720p",
+    settings = Settings(target_duration=5, frame_rate=25, output_resolution="720p",
                         voiceover_enabled=narration, subtitles_enabled=False,
                         bgm_disabled=not music)
+    write_json(ws.durations, [0.68, 0.68, 0.64])
     for index in range(1, 4):
         run_ffmpeg(["-f", "lavfi", "-i", "color=c=blue:size=160x90:rate=25",
                     "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
                     "-t", "0.4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", str(ws.clip(index))])
     if narration:
-        write_json(ws.durations, [0.68, 0.68, 0.64])
         run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
                     "-t", "2", str(ws.voiceover)])
     else:
         # Invalid stale files make accidental reads/probes fail rather than go unnoticed.
         ws.voiceover.write_bytes(b"obsolete speech")
         ws.subtitles.write_bytes(b"obsolete captions")
-        write_non_narrated_durations(script, settings, ws)
+        # Preserve the 2-second test fixture without setting an unsupported
+        # sub-minimum generation target.
     bgm = tmp_path / "bgm"
     bgm.mkdir()
     run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000",
@@ -172,7 +171,7 @@ def test_render_writes_a_quality_report(tmp_path):
     script = {"title": "QA report", "scenes": [{}, {}]}
     write_json(ws.script, script)
     write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
-    settings = Settings(target_duration=4, frame_rate=25, output_resolution="720p", voiceover_enabled=False,
+    settings = Settings(target_duration=5, frame_rate=25, output_resolution="720p", voiceover_enabled=False,
                         subtitles_enabled=False, bgm_disabled=True, frame_fit="crop")
     for index in (1, 2):
         # 1 s clips for 2 s scenes: slowed to 0.75x, then held.
@@ -193,6 +192,50 @@ def _frame_bytes(path, at, size):
     return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(at), "-i", str(path), "-frames:v", "1",
                            "-s", size, "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                           capture_output=True, check=True).stdout
+
+
+def _frame_rgb(path, at, size="320x180"):
+    import subprocess
+    return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(at), "-i", str(path), "-frames:v", "1",
+                           "-s", size, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                          capture_output=True, check=True).stdout
+
+
+def test_bangla_subtitle_render_matches_reference(tmp_path):
+    """Burn Bangla conjuncts through the real render path and compare the shaped glyphs."""
+    from pathlib import Path
+
+    if not (ffmpeg_available() and ffprobe_available() and has_subtitles_filter()):
+        pytest.skip("FFmpeg + ffprobe with the libass subtitles filter required")
+    project_root = Path(__file__).resolve().parents[2]
+    font_dir = project_root / "assets" / "fonts"
+    if not (font_dir / "NotoSansBengali-Regular.ttf").is_file():
+        pytest.skip("Bundled Noto Sans Bengali font required")
+
+    workspace = Workspace.create(tmp_path / "temp", "bangla-subtitle-reference")
+    script = {"title": "Bangla subtitle reference", "scenes": [
+        {"narration": "ক্ষমতা ও স্বাস্থ্য", "visual_keyword": "sample"}]}
+    write_json(workspace.script, script)
+    write_json(workspace.sources, [{"scene_index": 1, "kind": "video", "provider": "fixture",
+                                    "video_id": "solid", "file": "clips/scene_01.mp4"}])
+    write_json(workspace.durations, [1.0])
+    run_ffmpeg(["-f", "lavfi", "-i", "color=c=#203040:size=1280x720:rate=25", "-t", "1",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(workspace.clip(1))])
+    run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "1",
+                "-c:a", "pcm_s16le", str(workspace.voiceover)])
+    workspace.subtitles.write_text(
+        "1\n00:00:00,000 --> 00:00:00,900\nক্ষমতা ও স্বাস্থ্য\n", encoding="utf-8")
+    settings = Settings(language="bn", video_format="landscape", output_resolution="720p",
+                        frame_rate=25, bgm_disabled=True, subtitles_enabled=True,
+                        burn_subtitles=True, sub_font_bn="Noto Sans Bengali")
+    output = render_video(script, settings, workspace, tmp_path / "out", tmp_path / "bgm", font_dir)
+
+    reference = Path(__file__).parent / "fixtures" / "bangla-subtitle-reference.png"
+    actual = _frame_rgb(output, 0.45)
+    expected = _frame_rgb(reference, 0)
+    assert len(actual) == len(expected) == 320 * 180 * 3
+    mean_absolute_error = sum(abs(a - b) for a, b in zip(actual, expected)) / len(actual)
+    assert mean_absolute_error <= 6.0, f"Bangla subtitle frame differs from reference (MAE={mean_absolute_error:.2f})"
 
 
 def test_real_render_mixes_video_photo_and_bangla_card(tmp_path):

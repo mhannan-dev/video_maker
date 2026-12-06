@@ -229,3 +229,19 @@ def test_real_recording_aligns_scenes(tmp_path, language):
     from pipeline.subtitles import transcribe
     transcribe(settings, workspace)
     assert workspace.subtitles.is_file() and workspace.subtitles.read_text(encoding="utf-8").strip()
+    # Render with the creator's own clips: the video is as long as the recording.
+    from pipeline import broll
+    from pipeline.render import render_video
+    clips = []
+    for index in (1, 2):
+        name = f"{index:032x}.mp4"
+        run_ffmpeg(["-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-t", "3",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(uploads / name)])
+        clips.append({"scene": index, "file": f"uploads/{name}", "keep_audio": False, "upload_id": f"{index:032x}"})
+    manifest = read_json(workspace.path("custom_media.json"))
+    write_json(workspace.path("custom_media.json"), dict(manifest, clips=clips))
+    render_settings = Settings(language=language, output_resolution="720p", frame_rate=25,
+                               bgm_disabled=True, burn_subtitles=False)
+    broll.source_broll(script, render_settings, workspace)
+    output = render_video(script, render_settings, workspace, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+    assert probe_duration(output) == pytest.approx(total, abs=0.15)

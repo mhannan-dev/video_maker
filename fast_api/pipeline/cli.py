@@ -19,6 +19,8 @@ from .config import (
     Settings,
     redact,
 )
+from .dedupe import HistoryError, read_history
+from .custom_media import load_script_file, parse_scene_clip, prepare_cli_workspace
 from .daily_logging import configure_daily_logging
 from .media import ffmpeg_available, ffprobe_available, has_subtitles_filter
 from .paths import PROJECT_ROOT
@@ -98,7 +100,17 @@ def parser():
                         help="Words per caption from 1 to 8 (overrides SUB_MAX_WORDS)")
     result.add_argument("--no-burn-subtitles", action="store_false", dest="burn_subtitles",
                         default=None, help="Deliver captions as an SRT without burning them into the video")
+    own = result.add_argument_group("your own media")
+    own.add_argument("--script-file", type=Path,
+                     help="Your own script: a .json file {title, scenes:[{narration, visual_keyword}]} "
+                          "or a text file that is split into scenes without changing its words")
+    own.add_argument("--voice-recording", type=Path,
+                     help="One recording of the whole script (.mp3, .wav, .m4a); replaces text-to-speech")
+    own.add_argument("--scene-clip", action="append", default=[], metavar="N=PATH[:sound]",
+                     help="Your clip for scene N (.mp4, .mov, .webm); add :sound to keep its sound. Repeatable")
     result.add_argument("--resume", type=Path, help="Reuse a previous run workspace")
+    result.add_argument("--history", type=Path,
+                        help="Recent workspace history JSON used to avoid repeated footage")
     result.add_argument("--cleanup", action="store_true", help="Remove intermediates after success")
     return result
 
@@ -138,7 +150,8 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         )
     if needed("script") and not settings.deepseek_api_key:
         problems.append("DEEPSEEK_API_KEY is required")
-    has_stock_provider = bool(settings.pexels_api_key or settings.pixabay_api_key or settings.unsplash_access_key)
+    # Commons and Internet Archive are public providers and require no API key.
+    has_stock_provider = True
     generation_available = (settings.visual_generation_mode != "off" and bool(settings.replicate_api_token))
     from .custom_media import creator_status
     clips_cover_script, recorded_voice = creator_status(workspace)
@@ -188,6 +201,10 @@ def preflight(settings, workspace=None, resume=False, output_dir=None, project_r
         problems.append("ffprobe must be installed and available on PATH")
     if not settings.bgm_disabled and settings.bgm_file and not Path(settings.bgm_file).is_file():
         problems.append(f"BGM file does not exist: {settings.bgm_file}")
+    elif (not settings.bgm_disabled and settings.bgm_file and project_root is not None
+          and Path(settings.bgm_file).resolve().parent != (Path(project_root) / "assets/bgm").resolve()):
+        # The render timeline records music by name inside the library.
+        problems.append(f"Put the music file in assets/bgm first: {settings.bgm_file}")
     if problems:
         raise RuntimeError("Preflight failed:\n- " + "\n- ".join(problems))
 
@@ -200,14 +217,15 @@ def cleanup_workspace(workspace, temp_base):
     shutil.rmtree(target)
 
 
-def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup=False, stages=None):
+def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup=False, stages=None,
+                 history=None):
     project_root = Path(project_root).resolve()
     output_dir = project_root / "output"
     render_options = workspace_fingerprint(settings, workspace)
     if stages is None:
         stages = {
             "script": lambda: generate_script(topic, settings, workspace),
-            "broll": lambda: source_broll(read_json(workspace.script), settings, workspace),
+            "broll": lambda: source_broll(read_json(workspace.script), settings, workspace, history=history),
             "voiceover": lambda: voiceover(read_json(workspace.script), settings, workspace),
             "subtitles": lambda: transcribe(settings, workspace),
             "render": lambda: render_video(read_json(workspace.script), settings, workspace,
@@ -269,8 +287,17 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
 def main(argv=None, project_root=None):
     arg_parser = parser()
     args = arg_parser.parse_args(argv)
-    if not args.topic and not args.resume:
-        arg_parser.error("a topic or --resume workspace is required")
+    if (args.voice_recording or args.scene_clip) and not args.script_file:
+        arg_parser.error("--voice-recording and --scene-clip need --script-file")
+    if not args.topic and not args.resume and not args.script_file:
+        arg_parser.error("a topic, --script-file or --resume workspace is required")
+    if args.resume and (args.script_file or args.voice_recording or args.scene_clip):
+        arg_parser.error("--script-file, --voice-recording and --scene-clip start a new run; "
+                         "they cannot be used with --resume")
+    try:
+        scene_clips = [parse_scene_clip(value) for value in args.scene_clip]
+    except ValueError as error:
+        arg_parser.error(str(error))
     root = Path(project_root or PROJECT_ROOT).resolve()
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
@@ -283,6 +310,12 @@ def main(argv=None, project_root=None):
     try:
         settings = Settings.load(root / ".env", settings_overrides(args))
         configure_daily_logging("pipeline", settings)
+        history = None
+        if args.history:
+            try:
+                history = read_history(args.history)
+            except (OSError, HistoryError) as error:
+                logger.warning("Ignoring media history file: %s", error)
         root_logger.setLevel(getattr(logging, settings.log_level))
         resume_path = args.resume.resolve() if args.resume else None
         try:
@@ -299,9 +332,25 @@ def main(argv=None, project_root=None):
             workspace = Workspace(args.resume.resolve())
             if not workspace.root.is_dir():
                 raise ValueError(f"Resume workspace does not exist: {workspace.root}")
+        elif args.script_file:
+            script = load_script_file(args.script_file, settings)
+            workspace = Workspace.create(root / "assets/temp", args.topic or script["title"])
+            try:
+                prepare_cli_workspace(workspace, script, args.voice_recording, scene_clips)
+            except Exception:
+                shutil.rmtree(workspace.root, ignore_errors=True)
+                workspace = None
+                raise
+            if args.voice_recording and not settings.voiceover_enabled:
+                logger.info("Using your voice recording, so voiceover is on")
+                settings = Settings.load(root / ".env", {**settings_overrides(args), "voiceover_enabled": True})
+            # script.json already exists, so the script stage counts as done on resume.
+            return run_pipeline(script["title"], settings, workspace, root, True, args.cleanup,
+                                history=history)
         else:
             workspace = Workspace.create(root / "assets/temp", args.topic)
-        return run_pipeline(args.topic, settings, workspace, root, bool(args.resume), args.cleanup)
+        return run_pipeline(args.topic, settings, workspace, root, bool(args.resume), args.cleanup,
+                            history=history)
     except Exception as error:
         logger.error("Configuration failed (workspace %s): %s", workspace.root if workspace else "not created", redact(error))
         return 1

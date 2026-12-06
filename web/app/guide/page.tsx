@@ -17,7 +17,7 @@ const STEPS:Step[]=[
   {title:<>নিজের script, voice আর clip</>,
    body:<><UI>Your own media</UI> খুললে <UI>Write your own script</UI> দিয়ে নিজের narration paste করে <UI>Split into scenes</UI> চাপুন। প্রতিটি scene-এর <UI>Scene 1 visual keyword</UI> এভাবে বদলাতে পারবেন। কোনো scene-এ নিজের video থাকলে <UI>Add your clip</UI> দিয়ে upload করুন, আর তার শব্দ রাখতে চাইলে <UI>Keep clip sound</UI> tick দিন। পুরো script-এর এক recording দিতে <UI>Use my voice recording</UI> ব্যবহার করুন; তখন narration TTS নয়, আপনার recording থেকেই হয় আর video-র দৈর্ঘ্যও ওটাই ঠিক করে।</>},
   {title:<>Video-র দৈর্ঘ্য বাছুন</>,
-   body:<><UI>How long should it video length?</UI> থেকে কত second-এর video চান সেটা select করুন। লম্বা video-তে topic-এ বেশি character লেখা যায়।</>},
+   body:<><UI>How long should your video be?</UI> থেকে কত second-এর video চান সেটা select করুন। লম্বা video-তে topic-এ বেশি character লেখা যায়।</>},
   {title:<>Canvas, resolution আর frame rate</>,
    body:<><UI>Choose your canvas</UI> থেকে format বাছুন (যেমন YouTube-এর জন্য landscape, Shorts/Reels-এর জন্য vertical)। তারপর <UI>Video resolution</UI> আর <UI>Frame rate</UI> ঠিক করুন। ডান দিকের poster preview-তে canvas-এর আকার দেখা যায়।</>},
   {title:<>Footage কোথা থেকে আসবে</>,

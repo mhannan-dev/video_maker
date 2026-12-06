@@ -6,7 +6,7 @@ import re
 import shutil
 import unicodedata
 
-from .config import SUB_HIGHLIGHT_COLORS, SUB_SIZES, SUB_TEXT_COLORS
+from .config import MAX_VIDEO_DURATION_SECONDS, SUB_HIGHLIGHT_COLORS, SUB_SIZES, SUB_TEXT_COLORS
 from .media import ffmpeg_available, probe_duration, run_ffmpeg
 from .subtitles import chunk_words, write_srt
 from .workspace import atomic_output, atomic_write, read_json, write_json
@@ -28,7 +28,7 @@ DEFAULT_SUB_COLOR = "&H00FFFFFF"
 
 
 def normalise_command(source, destination, duration, resolution, frame_rate=30,
-                      plan=None, fill=None, fits=None):
+                      plan=None, fill=None, fits=None, main_in=0.0, fill_in=0.0):
     """Fit one scene's footage to its duration: slow, then fill clip, then hold; never loop."""
     plan = plan or scene_fill_plan(duration)
     inputs = ["-i", str(source)]
@@ -37,7 +37,8 @@ def normalise_command(source, destination, duration, resolution, frame_rate=30,
         inputs += ["-i", str(fill)]
         fill_input = 1
     # Conform every scene to one rate here so the concat pass can copy streams.
-    graph = scene_graph(plan, fits or {}, resolution, frame_rate, fill_input, target="video")
+    graph = scene_graph(plan, fits or {}, resolution, frame_rate, fill_input, target="video",
+                        main_in=main_in, fill_in=fill_in)
     return inputs + ["-filter_complex", graph, "-map", "[video]", "-t", str(duration),
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(destination)]
 
@@ -45,10 +46,12 @@ def normalise_command(source, destination, duration, resolution, frame_rate=30,
 def photo_command(source, destination, duration, resolution, frame_rate, index):
     width, height = resolution
     wide, tall = width * 3 // 2, height * 3 // 2
-    motion = index % 4
+    motion = index % 4 if isinstance(index, int) else index
     # Linear in on/(R·D), so the whole motion spans the scene whatever its length.
     progress = f"min(on/({frame_rate}*{duration}),1)"
-    if motion == 1:
+    if motion == 0 or motion == "none":
+        zoom, x = "1", "iw/2-(iw/zoom/2)"
+    elif motion == 1:
         zoom, x = f"1+0.12*{progress}", "iw/2-(iw/zoom/2)"
     elif motion == 2:
         zoom, x = f"1.12-0.12*{progress}", "iw/2-(iw/zoom/2)"
@@ -62,6 +65,38 @@ def photo_command(source, destination, duration, resolution, frame_rate, index):
     return ["-loop", "1", "-framerate", str(frame_rate), "-i", str(source), "-t", str(duration),
         "-vf", filters, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", str(destination)]
+
+
+_MOTION_ORDER = ("zoom-in", "zoom-out", "pan-left", "pan-right")
+
+
+def _motion_index(name, fallback):
+    if name == "none":
+        return 0
+    try:
+        return _MOTION_ORDER.index(name) + 1
+    except ValueError:
+        return fallback
+
+
+class _TimelineSettings:
+    """Settings facade whose render-affecting canvas and audio values come from the manifest."""
+    def __init__(self, base, manifest):
+        self._base = base
+        audio = manifest["audio"]
+        captions = manifest["captions"]
+        music = audio["music"]
+        self.resolution = (manifest["canvas"]["width"], manifest["canvas"]["height"])
+        self.frame_rate = manifest["canvas"]["fps"]
+        self.voiceover_enabled = audio["voiceover"] is not None
+        self.subtitles_enabled = captions is not None
+        self.burn_subtitles = bool(captions and captions["burn"])
+        self.bgm_volume = music["volume"] if music else base.bgm_volume
+        self.clip_audio_volume = (audio["clip_bed"]["volume"] if audio["clip_bed"]
+                                  else base.clip_audio_volume)
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
 
 
 def card_text(narration):
@@ -103,11 +138,11 @@ def write_card_ass(path, narration, settings):
     atomic_write(path, header)
 
 
-def card_command(destination, duration, settings, index):
+def card_command(destination, duration, settings, index, ass_file=None):
     width, height = settings.resolution
     colour = "0x" + settings.card_background[1:]
     return ["-f", "lavfi", "-i", f"color=c={colour}:s={width}x{height}:r={settings.frame_rate}:d={duration}",
-        "-vf", f"subtitles=render/card_{index:02d}.ass:fontsdir=render/fonts", "-an", "-c:v", "libx264",
+        "-vf", f"subtitles={ass_file or f'render/card_{index:02d}.ass'}:fontsdir=render/fonts", "-an", "-c:v", "libx264",
         "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(destination)]
 
 
@@ -282,7 +317,12 @@ def write_highlight_ass(path, cues, settings):
     atomic_write(path, header + "\n".join(lines) + ("\n" if lines else ""))
 
 
-def mix_command(video, voiceover, bgm, destination, duration, settings, subtitle_style=None, clip_bed=None):
+def mix_command(video, voiceover, bgm, destination, duration, settings, subtitle_style=None,
+                clip_bed=None, captions=None, music_volume=None, ducking=None):
+    # Bound the final file even when resuming a legacy workspace with a longer
+    # recorded narration or scene plan.
+    if float(duration) > MAX_VIDEO_DURATION_SECONDS:
+        duration = MAX_VIDEO_DURATION_SECONDS
     narration = settings.voiceover_enabled
     if narration and voiceover is None:
         raise ValueError("Voiceover input is required when voiceover is enabled")
@@ -308,19 +348,39 @@ def mix_command(video, voiceover, bgm, destination, duration, settings, subtitle
         else:
             graph, voice = f"[{bed}]volume={settings.clip_audio_volume}[bedonly];", "bedonly"
 
-    if voice and music:
-        graph += (f"[{voice}]asplit=2[voice][side];[{music}]volume={settings.bgm_volume}[music];"
+    volume = settings.bgm_volume if music_volume is None else music_volume
+    should_duck = True if ducking is None else ducking
+    if voice and music and should_duck:
+        graph += (f"[{voice}]asplit=2[voice][side];[{music}]volume={volume}[music];"
                   f"[music][side]sidechaincompress=threshold={DUCK_THRESHOLD}:ratio={DUCK_RATIO}:"
                   f"attack={DUCK_ATTACK_MS}:release={DUCK_RELEASE_MS}[ducked];"
                   "[voice][ducked]amix=inputs=2:duration=first:normalize=0[audio];")
+    elif voice and music:
+        graph += (f"[{voice}]anull[voice];[{music}]volume={volume}[music];"
+                  "[voice][music]amix=inputs=2:duration=first:normalize=0[audio];")
     elif voice:
         graph += f"[{voice}]anull[audio];"
     elif music:
-        graph += f"[{music}]volume={settings.bgm_volume}[audio];"
+        graph += f"[{music}]volume={volume}[audio];"
     has_audio = bool(voice or music)
 
     burn = settings.subtitles_enabled and settings.burn_subtitles
-    graph += f"[0:v]{subtitle_filter(settings, subtitle_style) if burn else 'null'}[video]"
+    if captions is not None:
+        burn = burn and captions.get("burn", False)
+        if burn:
+            caption_file = captions["file"]
+            if captions["style"] == "highlight":
+                caption_filter = f"ass={caption_file}:fontsdir=render/fonts"
+            else:
+                caption_filter = (
+                    f"subtitles={caption_file}:force_style='{caption_force_style(settings, captions['style'])}'"
+                    ":fontsdir=render/fonts"
+                )
+        else:
+            caption_filter = "null"
+    else:
+        caption_filter = subtitle_filter(settings, subtitle_style) if burn else "null"
+    graph += f"[0:v]{caption_filter}[video]"
     args += ["-filter_complex", graph, "-map", "[video]"]
     if has_audio:
         args += ["-map", "[audio]"]
@@ -328,15 +388,27 @@ def mix_command(video, voiceover, bgm, destination, duration, settings, subtitle
              "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(settings.frame_rate)]
     if has_audio:
         args += ["-c:a", "aac", "-b:a", "192k"]
+        if clip_bed:
+            # FFmpeg's AAC encoder can stall on mono input that jumps from silence to a tone,
+            # which a per-scene clip bed does at scene cuts; stereo output avoids it.
+            args += ["-ac", "2"]
     else:
         args += ["-an"]
     return args + ["-movflags", "+faststart", str(destination)]
 
 
-def workspace_fingerprint(settings, workspace):
-    """The render fingerprint plus this workspace's creator media; equal to render_fingerprint without it."""
+def base_workspace_fingerprint(settings, workspace):
     from .custom_media import creator_fingerprint
     return {**render_fingerprint(settings), **creator_fingerprint(workspace, settings)}
+
+
+def workspace_fingerprint(settings, workspace):
+    """Render inputs, creator media and the hash of a matching timeline manifest."""
+    from .timeline import expected_sha256
+    fingerprint = base_workspace_fingerprint(settings, workspace)
+    if workspace is not None and workspace.timeline.is_file():
+        fingerprint["timeline_sha256"] = expected_sha256(workspace, settings)
+    return fingerprint
 
 
 def render_fingerprint(settings):
@@ -396,6 +468,74 @@ def saved_words(workspace):
     return payload
 
 
+def _timeline_input_state(script, settings, workspace, records, durations, plans,
+                          voiceover, music, caption_style, clip_bed):
+    """Return deterministic builder inputs and source media, excluding manifest-only edits."""
+    from .effects import selected_cutaway
+
+    source_subtitles = (workspace.subtitles.read_text(encoding="utf-8")
+                        if workspace.subtitles.is_file() else None)
+    caption_inputs = {"style": caption_style, "subtitles": source_subtitles,
+                      "words": saved_words(workspace)} if settings.subtitles_enabled else None
+    voice_path = (voiceover.relative_to(workspace.root).as_posix()
+                  if voiceover is not None else None)
+    clip_audio = {"volume": settings.clip_audio_volume} if clip_bed is not None else None
+    music_inputs = ({"volume": music["volume"], "ducking": music["ducking"]}
+                    if music else None)
+    inputs = {"render": base_workspace_fingerprint(settings, workspace),
+              "script": script, "sources": records, "durations": durations,
+              "fill_plan": plans, "captions": caption_inputs,
+              "audio": {"voiceover": voice_path, "clip_bed": clip_audio,
+                        "music": music_inputs}}
+    media = []
+    for index, (duration, plan) in enumerate(zip(durations, plans), 1):
+        kind, visual_path = workspace.visual(index)
+        if kind in {"video", "photo"} and visual_path is not None:
+            media.append(visual_path)
+        fill_path = workspace.path(f"clips/fill_{index:02d}.mp4")
+        if plan["fill_seconds"] > 0 and fill_path.is_file():
+            media.append(fill_path)
+        if settings.effects_mode == "subtle" and kind == "video" and duration >= 4:
+            cutaway = selected_cutaway(workspace, index)
+            if cutaway is not None:
+                media.append(cutaway)
+    if voiceover is not None:
+        media.append(voiceover)
+    return inputs, media
+
+
+def _timeline_inputs_for_workspace(workspace, settings, manifest):
+    """Recompute current builder inputs to decide whether a saved manifest is reusable."""
+    from .custom_media import load_manifest
+
+    script = read_json(workspace.script)
+    records = read_json(workspace.sources)
+    durations = read_json(workspace.durations)
+    if not (isinstance(script, dict) and isinstance(records, list) and isinstance(durations, list)
+            and len(script.get("scenes", [])) == len(durations)):
+        raise ValueError("Timeline inputs are incomplete")
+    plans = []
+    for index, duration in enumerate(durations, 1):
+        record = next((item for item in records if isinstance(item, dict)
+                       and item.get("scene_index") == index), {})
+        kind, _ = workspace.visual(index)
+        if kind == "video":
+            plan, _fill = plan_scene(workspace, index, duration, record, settings)
+        else:
+            plan = {"scene": index, "duration": round(float(duration), 6), "speed": 1.0,
+                    "main_seconds": round(float(duration), 6), "fill_seconds": 0.0,
+                    "hold_seconds": 0.0, "still": True, "fits": {}}
+        plans.append(plan)
+    audio = manifest["audio"]
+    voiceover = workspace.voiceover if settings.voiceover_enabled else None
+    clip_bed_record = audio["clip_bed"]
+    clip_bed = workspace.path(clip_bed_record["file"]) if clip_bed_record else None
+    music = audio["music"]
+    caption_style = manifest["captions"]["style"] if manifest["captions"] else None
+    return _timeline_input_state(script, settings, workspace, records, durations, plans,
+                                 voiceover, music, caption_style, clip_bed)
+
+
 def prepare_captions(workspace, settings, audio_duration):
     """Prepare the render captions and return the effective style."""
     target = workspace.path("render/subs.srt")
@@ -430,7 +570,7 @@ def prepare_captions(workspace, settings, audio_duration):
 
 
 def build_render_timeline(script, settings, workspace, bgm_dir, records, durations, plans,
-                          voiceover, bgm, caption_style):
+                          voiceover, bgm, caption_style, clip_bed=None):
     """Persist the render's selected media, fill plan, audio and caption inputs."""
     from .effects import selected_cutaway, write_key_text
 
@@ -447,7 +587,8 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
             layers = [{"kind": "video", "file": visual_path.relative_to(workspace.root).as_posix(),
                        "source": {"scene_index": index, "role": "main"}, "in": 0.0,
                        "out": round(plan["main_seconds"] * plan["speed"], 6),
-                       "speed": plan["speed"], "fit": plan.get("fits", {}).get("main", "crop")}]
+                       "speed": plan["speed"],
+                       "fit": "still" if plan.get("still") else plan.get("fits", {}).get("main", "crop")}]
             fill = workspace.path(f"clips/fill_{index:02d}.mp4")
             if plan["fill_seconds"] > 0 and fill.is_file():
                 media.append(fill)
@@ -461,12 +602,17 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
                        "source": {"scene_index": index, "role": "main"}, "in": 0.0,
                        "out": float(duration), "speed": 1.0, "fit": "crop"}]
         else:
-            layers = [{"kind": "card", "file": None,
+            card_ass = workspace.path(f"render/card_{index:02d}.ass")
+            write_card_ass(card_ass, script["scenes"][index - 1].get("narration", ""), settings)
+            media.append(card_ass)
+            layers = [{"kind": "card", "file": card_ass.relative_to(workspace.root).as_posix(),
                        "source": {"scene_index": index, "role": "main"}, "in": 0.0,
                        "out": float(duration), "speed": 1.0, "fit": "crop"}]
         cutaway = None
         key_text = None
         motion, fade_in, fade_out = "none", 0.0, 0.0
+        if kind == "photo":
+            motion = _MOTION_ORDER[(index - 1) % len(_MOTION_ORDER)]
         if settings.effects_mode == "subtle" and kind == "video":
             cutaway_path_value = selected_cutaway(workspace, index)
             if cutaway_path_value is not None and duration >= 4:
@@ -487,6 +633,11 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
     if settings.voiceover_enabled:
         voice_path = voiceover.relative_to(workspace.root).as_posix()
         media.append(voiceover)
+    clip_bed_record = None
+    if clip_bed is not None:
+        clip_bed_record = {"file": clip_bed.relative_to(workspace.root).as_posix(),
+                           "volume": settings.clip_audio_volume}
+        media.append(clip_bed)
     music = {"track": Path(bgm).name, "volume": settings.bgm_volume,
              "ducking": bool(settings.voiceover_enabled)} if bgm else None
     captions = None
@@ -495,10 +646,21 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
         captions = {"file": caption_file.relative_to(workspace.root).as_posix(),
                     "style": caption_style or "outline", "burn": bool(settings.burn_subtitles)}
         media.append(caption_file)
-    if bgm:
-        media.append(bgm)
-    inputs = {"render": workspace_fingerprint(settings, workspace),
-              "sources": sources, "durations": durations}
+    hash_bgm = bgm
+    # A randomly chosen track stays the same across re-renders: hash and record the previous one.
+    # A track the creator named (BGM_FILE / --bgm) always wins.
+    if bgm and not settings.bgm_file and workspace.timeline.is_file():
+        try:
+            old_music = read_json(workspace.timeline).get("audio", {}).get("music")
+            old_track = old_music.get("track") if isinstance(old_music, dict) else None
+            previous_track = Path(bgm_dir) / old_track if isinstance(old_track, str) else None
+            if previous_track and previous_track.is_file():
+                hash_bgm = previous_track
+                music = dict(music, track=previous_track.name)
+        except (OSError, ValueError, AttributeError):
+            pass
+    inputs, media = _timeline_input_state(script, settings, workspace, records, durations, plans,
+                                         voiceover, music, caption_style, clip_bed)
     selected = {}
 
     def builder():
@@ -507,7 +669,8 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
             "canvas": {"width": settings.resolution[0], "height": settings.resolution[1],
                        "fps": settings.frame_rate, "format": settings.video_format},
             "duration": round(start, 6), "scenes": scenes,
-            "audio": {"voiceover": voice_path, "music": music}, "captions": captions,
+            "audio": {"voiceover": voice_path, "clip_bed": clip_bed_record,
+                      "music": music}, "captions": captions,
         }
         return selected["manifest"]
 
@@ -518,78 +681,48 @@ def build_render_timeline(script, settings, workspace, bgm_dir, records, duratio
 
 
 def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
+    """Build or reuse the render manifest, then execute only its recorded choices."""
     if not ffmpeg_available():
         raise RuntimeError("FFmpeg must be installed and available on PATH")
     durations = read_json(workspace.durations)
     if len(durations) != len(script["scenes"]):
         raise ValueError("Scene durations do not match script scene count")
     workspace.path("render").mkdir(exist_ok=True)
-    # A report always describes the current video; a failed re-render leaves none.
     workspace.path("qa.json").unlink(missing_ok=True)
     try:
         records = read_json(workspace.sources)
     except (OSError, ValueError):
         records = []
     records = records if isinstance(records, list) else []
-    needs_card_font = any(isinstance(record, dict) and record.get("kind") == "card" for record in records)
+    needs_card_font = any(isinstance(item, dict) and item.get("kind") == "card" for item in records)
     if settings.effects_mode == "subtle" or needs_card_font:
         font_copy = workspace.path("render/fonts")
         font_copy.mkdir(exist_ok=True)
         for font in Path(fonts_dir).glob("*"):
             if font.is_file() and font.suffix.lower() in (".ttf", ".otf", ".ttc"):
                 shutil.copy2(font, font_copy / font.name)
-    fitted, plans = [], []
+    plans = []
     for index, duration in enumerate(durations, 1):
-        if not isinstance(duration, (float, int)) or duration <= 0:
+        if not isinstance(duration, (int, float)) or duration <= 0:
             raise ValueError(f"Invalid duration for scene {index}")
-        record = next((item for item in records
-                       if isinstance(item, dict) and item.get("scene_index") == index), {})
-        kind, source = workspace.visual(index)
+        record = next((item for item in records if isinstance(item, dict)
+                       and item.get("scene_index") == index), {})
+        kind, _source = workspace.visual(index)
         if kind == "video":
-            plan, fill = plan_scene(workspace, index, duration, record, settings)
+            plan, _fill = plan_scene(workspace, index, duration, record, settings)
         else:
-            plan = {"scene":index, "duration":round(float(duration),6), "speed":1.0,
-                    "main_seconds":round(float(duration),6), "fill_seconds":0.0,
-                    "hold_seconds":0.0, "still":True, "fits":{}}
-            fill = None
+            plan = {"scene": index, "duration": round(float(duration), 6), "speed": 1.0,
+                    "main_seconds": round(float(duration), 6), "fill_seconds": 0.0,
+                    "hold_seconds": 0.0, "still": True, "fits": {}}
         plans.append(plan)
-        if plan["hold_seconds"] > 0 and not plan["still"]:
-            logger.info("Scene %s footage is %.2fs short; holding its last frame", index, plan["hold_seconds"])
-        path = workspace.path(f"render/scene_{index:02d}.mp4")
-        with atomic_output(path) as temporary:
-            if kind == "card":
-                if settings.effects_mode == "subtle":
-                    logger.info("Scene %s text card uses its built-in fade and is not given a cutaway", index)
-                write_card_ass(workspace.path(f"render/card_{index:02d}.ass"),
-                               script["scenes"][index-1].get("narration", ""), settings)
-                command = card_command(temporary, duration, settings, index)
-            elif kind == "photo":
-                if settings.effects_mode == "subtle":
-                    logger.info("Scene %s photo uses its Ken Burns motion; key text/cutaways are skipped", index)
-                command = photo_command(source, temporary, duration, settings.resolution,
-                                        settings.frame_rate, index)
-            elif settings.effects_mode == "subtle":
-                from .effects import scene_command, selected_cutaway, write_key_text
-                text_file = write_key_text(script["scenes"][index-1], index, duration, settings, workspace)
-                command = scene_command(source, selected_cutaway(workspace, index),
-                                        temporary, duration, settings, index, text_file,
-                                        plan=plan, fill=fill, fits=plan["fits"])
-            else:
-                command = normalise_command(source, temporary, duration,
-                                            settings.resolution, settings.frame_rate,
-                                            plan=plan, fill=fill, fits=plan["fits"])
-            run_ffmpeg(command, cwd=workspace.root)
-        fitted.append(path)
-    write_json(workspace.path("render/fill_plan.json"), plans)
-    video = workspace.path("render/video_noaudio.mp4")
-    concat_scenes(workspace, fitted, video)
     if settings.voiceover_enabled:
-        voiceover, duration = workspace.voiceover, probe_duration(workspace.voiceover)
+        voiceover = workspace.voiceover
+        audio_duration = probe_duration(voiceover)
     else:
-        voiceover, duration = None, sum(durations)
+        voiceover, audio_duration = None, sum(durations)
     caption_style = None
     if settings.subtitles_enabled:
-        caption_style = prepare_captions(workspace, settings, duration)
+        caption_style = prepare_captions(workspace, settings, audio_duration)
         if settings.burn_subtitles:
             font_copy = workspace.path("render/fonts")
             font_copy.mkdir(exist_ok=True)
@@ -597,29 +730,94 @@ def render_video(script, settings, workspace, output_dir, bgm_dir, fonts_dir):
                 if font.is_file() and font.suffix.lower() in (".ttf", ".otf", ".ttc"):
                     shutil.copy2(font, font_copy / font.name)
     bgm = select_bgm(bgm_dir, settings.bgm_file, settings.bgm_disabled)
-    manifest = build_render_timeline(script, settings, workspace, bgm_dir, records, durations,
-                                     plans, voiceover, bgm, caption_style)
-    if manifest["audio"]["music"] is None:
-        bgm = None
-    else:
-        bgm = Path(bgm_dir) / manifest["audio"]["music"]["track"]
     from .custom_media import build_clip_bed, load_manifest
     clip_bed = build_clip_bed(workspace, durations, load_manifest(workspace))
+    manifest = build_render_timeline(script, settings, workspace, bgm_dir, records, durations,
+                                     plans, voiceover, bgm, caption_style, clip_bed)
+    return render_from_timeline(manifest, settings, workspace, output_dir, bgm_dir)
+
+
+def render_from_timeline(manifest, settings, workspace, output_dir, bgm_dir):
+    """Render scenes, audio and captions exclusively from a validated timeline manifest."""
+    from .timeline import validate as validate_timeline
+    validate_timeline(manifest, workspace.root, bgm_dir)
+    render_settings = _TimelineSettings(settings, manifest)
+    fitted = []
+    fill_plans = []
+    for scene in manifest["scenes"]:
+        index, duration = scene["index"], scene["duration"]
+        layers = scene["layers"]
+        main = next(layer for layer in layers if layer["source"]["role"] == "main")
+        fill_layer = next((layer for layer in layers if layer["source"]["role"] == "fill"), None)
+        kind = main["kind"]
+        source = workspace.path(main["file"]) if main["file"] else None
+        fill = workspace.path(fill_layer["file"]) if fill_layer else None
+        speed = float(main["speed"])
+        plan = {"scene": index, "duration": duration, "speed": speed,
+                "main_seconds": (float(main["out"]) - float(main["in"])) / speed,
+                "fill_seconds": ((float(fill_layer["out"]) - float(fill_layer["in"]))
+                                 if fill_layer else 0.0),
+                "hold_seconds": scene["hold"], "still": kind != "video" or main["fit"] == "still",
+                "fits": {layer["source"]["role"]: ("crop" if layer["fit"] == "still" else layer["fit"])
+                         for layer in layers}}
+        fill_plans.append(plan)
+        target = workspace.path(f"render/scene_{index:02d}.mp4")
+        effects = scene["effects"]
+        has_effects = (effects["motion"] != "none" or effects["cutaway"] is not None
+                       or effects["key_text"] is not None or effects["fade_in"] > 0
+                       or effects["fade_out"] > 0)
+        with atomic_output(target) as temporary:
+            if kind == "card":
+                command = card_command(temporary, duration, render_settings, index, main["file"])
+            elif kind == "photo":
+                command = photo_command(source, temporary, duration, render_settings.resolution,
+                                        manifest["canvas"]["fps"],
+                                        _motion_index(effects["motion"], index))
+            elif has_effects:
+                from .effects import scene_command
+                cutaway = workspace.path(effects["cutaway"]["file"]) if effects["cutaway"] else None
+                command = scene_command(source, cutaway, temporary, duration, render_settings,
+                                        _motion_index(effects["motion"], index), effects["key_text"],
+                                        plan=plan, fill=fill, fits=plan["fits"],
+                                        motion=effects["motion"], fade_in=effects["fade_in"],
+                                        fade_out=effects["fade_out"], main_in=main["in"],
+                                        fill_in=fill_layer["in"] if fill_layer else 0.0,
+                                        cutaway_start=(effects["cutaway"]["start"]
+                                                       if effects["cutaway"] else None),
+                                        cutaway_duration=(effects["cutaway"]["duration"]
+                                                          if effects["cutaway"] else None))
+            else:
+                command = normalise_command(source, temporary, duration, render_settings.resolution,
+                                            manifest["canvas"]["fps"], plan=plan, fill=fill,
+                                            fits=plan["fits"], main_in=main["in"],
+                                            fill_in=fill_layer["in"] if fill_layer else 0.0)
+            run_ffmpeg(command, cwd=workspace.root)
+        fitted.append(target)
+    write_json(workspace.path("render/fill_plan.json"), fill_plans)
+    video = workspace.path("render/video_noaudio.mp4")
+    concat_scenes(workspace, fitted, video)
+    audio = manifest["audio"]
+    voiceover = workspace.path(audio["voiceover"]) if audio["voiceover"] else None
+    audio_duration = probe_duration(voiceover) if voiceover else manifest["duration"]
+    music = audio["music"]
+    bgm = Path(bgm_dir) / music["track"] if music else None
+    clip_bed_record = audio["clip_bed"]
+    clip_bed = workspace.path(clip_bed_record["file"]) if clip_bed_record else None
+    captions = manifest["captions"]
     output = workspace.output_path(output_dir)
     with atomic_output(output) as temporary:
-        run_ffmpeg(
-            mix_command(video, voiceover, bgm, temporary, duration, settings, caption_style, clip_bed),
-            cwd=workspace.root,
-        )
-    if settings.subtitles_enabled:
-        atomic_write(
-            workspace.output_srt(output_dir),
-            workspace.path("render/subs.srt").read_text(encoding="utf-8"),
-        )
+        run_ffmpeg(mix_command(video, voiceover, bgm, temporary, audio_duration, render_settings,
+                               captions["style"] if captions else None, clip_bed,
+                               captions=captions or {"burn": False},
+                               music_volume=music["volume"] if music else None,
+                               ducking=music["ducking"] if music else None), cwd=workspace.root)
+    if captions:
+        srt_source = workspace.path("render/subs.srt")
+        if srt_source.is_file():
+            atomic_write(workspace.output_srt(output_dir), srt_source.read_text(encoding="utf-8"))
     from .qa import run_quality_checks
-    # Measurements only: run_quality_checks never raises, so QA cannot fail the render.
-    run_quality_checks(workspace, output, duration, has_audio=bool(settings.voiceover_enabled or bgm),
-                       narration=settings.voiceover_enabled,
-                       captions_path=workspace.path("render/subs.srt") if settings.subtitles_enabled else None)
+    run_quality_checks(workspace, output, audio_duration, has_audio=bool(voiceover or bgm or clip_bed),
+                       narration=bool(voiceover),
+                       captions_path=workspace.path(captions["file"]) if captions else None)
     workspace.set_render_fingerprint(workspace_fingerprint(settings, workspace))
     return output

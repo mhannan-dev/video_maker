@@ -100,7 +100,7 @@ def test_every_scene_assigned_needs_no_stock_provider(tmp_path, media):
 
 def test_some_scenes_unassigned_still_need_a_visual_source(tmp_path, media):
     workspace = creator_workspace(tmp_path, [(1, False)])
-    with pytest.raises(ValueError, match="PEXELS_API_KEY"):
+    with pytest.raises(RuntimeError, match="No footage for scene"):
         broll.source_broll(SCRIPT, Settings(fallback_cards=False), workspace)
 
 
@@ -146,12 +146,11 @@ def tools(monkeypatch):
     return cli
 
 
-def test_preflight_needs_no_stock_key_when_every_scene_has_a_clip(tmp_path, tools):
+def test_preflight_needs_no_stock_key_with_public_sources_or_creator_clips(tmp_path, tools):
     covered = creator_workspace(tmp_path / "a", [(1, False), (2, False), (3, False), (4, False)])
     tools.preflight(Settings(fallback_cards=False), covered, resume=True)
     partial = creator_workspace(tmp_path / "b", [(1, False)])
-    with pytest.raises(RuntimeError, match="PEXELS_API_KEY"):
-        tools.preflight(Settings(fallback_cards=False), partial, resume=True)
+    tools.preflight(Settings(fallback_cards=False), partial, resume=True)
 
 
 def test_preflight_needs_no_tts_key_for_a_recording(tmp_path, tools):
@@ -190,6 +189,7 @@ def test_mix_without_bed_is_unchanged_and_with_bed_ducks_it_under_the_voice():
                                       None, "bed.wav")
     graph = silent_voice[silent_voice.index("-filter_complex") + 1]
     assert "[1:a]volume=0.35[bedonly];[bedonly]anull[audio];" in graph and "aac" in silent_voice
+    assert silent_voice[silent_voice.index("-ac") + 1] == "2" and "-ac" not in plain
 
 
 def test_fingerprint_is_unchanged_without_creator_media(tmp_path):

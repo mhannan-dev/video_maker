@@ -1,6 +1,7 @@
 """Fill a scene without looping footage, and frame footage that doesn't match the canvas."""
 import logging
 
+from . import dedupe as dedupe_module
 from .media import probe
 
 logger = logging.getLogger(__name__)
@@ -81,15 +82,20 @@ def fit_graph(source, target, fit, resolution, rate):
             f"[{target}_bg][{target}_fg]overlay=(W-w)/2:(H-h)/2,fps={rate},setsar=1[{target}]")
 
 
-def scene_graph(plan, fits, resolution, rate, fill_input=None, target="filled"):
+def scene_graph(plan, fits, resolution, rate, fill_input=None, target="filled",
+                main_in=0.0, fill_in=0.0):
     """Graph for input 0 (main) and optional ``fill_input``; never restarts a clip."""
     speed = plan["speed"]
-    graph = (f"[0:v]trim=end={plan['main_seconds'] * speed:.6f},"
+    main_trim = (f"trim=end={plan['main_seconds'] * speed:.6f}" if main_in == 0 else
+                 f"trim=start={main_in:.6f}:duration={plan['main_seconds'] * speed:.6f}")
+    graph = (f"[0:v]{main_trim},"
              f"setpts=(PTS-STARTPTS)/{speed:.6f}[main_raw];"
              + fit_graph("main_raw", "main_fit", fits.get("main", "crop"), resolution, rate) + ";")
     joined = "main_fit"
     if fill_input is not None and plan["fill_seconds"] > 0:
-        graph += (f"[{fill_input}:v]trim=end={plan['fill_seconds']:.6f},setpts=PTS-STARTPTS[fill_raw];"
+        fill_trim = (f"trim=end={plan['fill_seconds']:.6f}" if fill_in == 0 else
+                     f"trim=start={fill_in:.6f}:duration={plan['fill_seconds']:.6f}")
+        graph += (f"[{fill_input}:v]{fill_trim},setpts=PTS-STARTPTS[fill_raw];"
                   + fit_graph("fill_raw", "fill_fit", fits.get("fill", "crop"), resolution, rate) + ";"
                   "[main_fit][fill_fit]concat=n=2:v=1:a=0[joined];")
         joined = "joined"
@@ -120,7 +126,7 @@ def clip_info(path):
     return length, (width if valid else None), (height if valid else None)
 
 
-FILL_PROVIDERS = ("pexels", "pixabay")
+FILL_PROVIDERS = ("pexels", "pixabay", "coverr", "wikimedia", "archive", "local", "mixkit")
 MAX_FILL_ATTEMPTS = 3
 
 
@@ -142,23 +148,57 @@ def needs_fill(clip_length, estimate):
     return bool(clip_length) and estimate > 0 and clip_length / MIN_SPEED < estimate * 1.25
 
 
-def _searched_candidates(scene, settings):
-    from .broll import search_pexels, search_pixabay
+def _fill_queries(scene):
     keyword = str(scene.get("visual_keyword", "")).strip()
-    queries = list(dict.fromkeys(q for q in (keyword, keyword.split()[0] if keyword.split() else "") if q))
-    for query in queries:
+    return list(dict.fromkeys(q for q in
+        (keyword, keyword.split()[0] if keyword.split() else "") if q))
+
+
+def _local_candidates(scene, settings):
+    from .broll import safe_error_text
+    from .local_library import search_local
+    found = {}
+    for query in _fill_queries(scene):
+        try:
+            for candidate in search_local(query, None, settings):
+                found.setdefault((candidate.provider, candidate.video_id), candidate)
+        except Exception as error:
+            logger.warning("Local fill search unavailable: %s", safe_error_text(error))
+    return list(found.values())
+
+
+def _online_candidates(scene, settings):
+    from .broll import search_pexels, search_pixabay, search_coverr, safe_error_text
+    for query in _fill_queries(scene):
         for credential, search in ((settings.pexels_api_key, search_pexels),
-                                   (settings.pixabay_api_key, search_pixabay)):
+                                   (settings.pixabay_api_key, search_pixabay),
+                                   (settings.coverr_api_key, search_coverr)):
             if not credential:
                 continue
             try:
                 yield from search(query, credential, settings)
             except Exception as error:
-                from .config import redact
-                logger.warning("Fill clip search unavailable: %s", redact(error))
+                logger.warning("Fill clip search unavailable: %s", safe_error_text(error))
 
 
-def attach_fill(record, clip, scene, script, index, settings, workspace, used, ranked=None):
+def _searched_candidates(scene, settings):
+    yield from _local_candidates(scene, settings)
+    yield from _online_candidates(scene, settings)
+
+
+def _ranked_fill_candidates(scene, settings, ranked):
+    """Prefer fill-specific local matches, then reuse ranked online results."""
+    ranked = list(ranked)
+    yield from _local_candidates(scene, settings)
+    yield from ranked
+    # The main scene may have ranked only local clips. If no online result was
+    # supplied, search online lazily after all local fill candidates are tried.
+    if not any(not getattr(candidate, "library_file", "") for candidate in ranked):
+        yield from _online_candidates(scene, settings)
+
+
+def attach_fill(record, clip, scene, script, index, settings, workspace, used, ranked=None,
+                reported=None, dedupe=None, rejected=None):
     """Download one unused fill clip for a scene whose main clip looks too short."""
     target = fill_path(workspace, index)
     target.unlink(missing_ok=True)
@@ -169,33 +209,79 @@ def attach_fill(record, clip, scene, script, index, settings, workspace, used, r
     estimate = estimated_scene_seconds(scene, script, settings)
     if not needs_fill(length, estimate):
         return None
-    from .broll import LICENSE_URLS, download
-    from .config import redact
+    from .broll import LICENSE_URLS, fetch_visual, safe_error_text
     from .effects import public_cutaway
-    attempts = 0
-    for candidate in (ranked if ranked is not None else _searched_candidates(scene, settings)):
+    attempts = {"local": 0, "online": 0}
+    seen = set()
+    candidates = (_searched_candidates(scene, settings) if ranked is None else
+                  _ranked_fill_candidates(scene, settings, ranked))
+    def accept(candidate, repeated=False):
+        fetch_visual(candidate, target)
+        if not any(stream.get("codec_type") == "video" for stream in probe(target).get("streams", [])):
+            raise ValueError("Fill clip has no video stream")
+        signature = None
+        if dedupe is not None:
+            try:
+                signature = dedupe_module.signature_for(target)
+            except dedupe_module.DedupeError as error:
+                raise ValueError("Fill frames cannot be read") from error
+            last_used = dedupe.duplicate_last_used(signature)
+            if last_used is not None and not repeated:
+                dedupe_module.remember_rejected(rejected, candidate, last_used)
+                raise ValueError("Duplicate fill footage")
+        credit = public_cutaway({"provider": candidate.provider, "video_id": candidate.video_id,
+                                 "page_url": candidate.page_url, "author": candidate.author,
+                                 "keyword": candidate.keyword,
+                                 "license_name": candidate.license_name,
+                                 "license_id": candidate.license_id,
+                                 "attribution": candidate.attribution,
+                                 "library_file": candidate.library_file,
+                                 "license_url": candidate.license_url or LICENSE_URLS.get(candidate.provider, ""),
+                                 "signature": signature, "repeated": repeated})
+        if credit is None:
+            raise ValueError("Fill clip has no public credit")
+        if dedupe is not None and signature:
+            dedupe.remember(candidate.provider, candidate.video_id, signature)
+        used.add((candidate.provider, candidate.video_id))
+        return credit
+
+    for candidate in candidates:
         identity = (candidate.provider, candidate.video_id)
-        if candidate.kind != "video" or candidate.provider not in FILL_PROVIDERS or identity in used:
+        if identity in seen:
             continue
-        attempts += 1
-        if attempts > MAX_FILL_ATTEMPTS:
-            break
+        seen.add(identity)
+        if candidate.kind != "video" or candidate.provider not in FILL_PROVIDERS:
+            continue
+        last_used = dedupe.identity_last_used(*identity) if dedupe is not None else None
+        if identity in used or last_used is not None:
+            if dedupe is not None:
+                dedupe_module.remember_rejected(rejected, candidate, last_used)
+            continue
+        tier = "local" if getattr(candidate, "library_file", "") else "online"
+        if attempts[tier] >= MAX_FILL_ATTEMPTS:
+            continue
+        attempts[tier] += 1
         try:
-            download(candidate.download_url, target)
-            if not any(stream.get("codec_type") == "video" for stream in probe(target).get("streams", [])):
-                raise ValueError("Fill clip has no video stream")
-            credit = public_cutaway({"provider": candidate.provider, "video_id": candidate.video_id,
-                                     "page_url": candidate.page_url, "author": candidate.author,
-                                     "keyword": candidate.keyword, "license_url": LICENSE_URLS[candidate.provider]})
-            if credit is None:
-                raise ValueError("Fill clip has no public credit")
+            credit = accept(candidate)
         except Exception as error:
             target.unlink(missing_ok=True)
-            logger.warning("Fill clip unavailable for scene %s: %s", index, redact(error))
+            logger.warning("Fill clip unavailable for scene %s: %s", index, safe_error_text(error))
             continue
-        used.add(identity)
         record["fill"] = credit
         logger.info("Scene %s footage looks short (%.1fs for ~%.1fs); added a fill clip", index, length, estimate)
         return credit
+    if dedupe is not None:
+        choice = dedupe_module.last_resort(rejected)
+        if choice is not None:
+            try:
+                credit = accept(choice, repeated=True)
+                credit["repeated"] = True
+                record["fill"] = credit
+                logger.info("Scene %s: reusing least recently used fill footage", index)
+                return credit
+            except Exception as error:
+                target.unlink(missing_ok=True)
+                logger.warning("Fill last-resort reuse unavailable for scene %s: %s", index,
+                               safe_error_text(error))
     logger.info("Scene %s footage looks short; no fill clip found, the last frame will be held", index)
     return None

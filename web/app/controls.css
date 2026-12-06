@@ -131,3 +131,18 @@
 .quality-list li{padding:12px 0;border-bottom:1px solid #f0f0f5;font-size:12px}
 .quality-list li:last-child{border-bottom:0}
 .quality-passed{display:flex;gap:8px;align-items:center;font-size:12px;color:#38886d}
+
+/* Studio presets, advanced settings and script review (add-studio-presets-and-script-review) */
+.preset-options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.preset-chip.chosen { border-color: var(--accent); background: var(--accent-soft, var(--surface)); color: var(--accent-ink, var(--accent)); font-weight: 600; }
+.advanced-settings { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 0; }
+.advanced-settings > summary { cursor: pointer; font-size: 12px; font-weight: 600; margin-bottom: 14px; }
+.advanced-settings:not([open]) { padding-bottom: 0; }
+.advanced-settings > .field-hint { margin: -6px 0 18px; }
+.script-review { border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.script-review-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.script-review-scenes { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 14px; }
+.script-review-scene { border-top: 1px solid var(--line); padding-top: 12px; margin: 0; }
+.script-review input, .script-review textarea { width: 100%; padding: 10px 12px; border: 1px solid #dfe1eb; border-radius: 9px; font-size: 12px; margin-bottom: 10px; }
+.script-review textarea { min-height: 70px; }
+.script-review [aria-invalid=true] { border-color: #ca777d; }

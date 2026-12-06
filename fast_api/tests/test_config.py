@@ -176,7 +176,7 @@ def test_precedence_defaults_dotenv_environ_cli(tmp_path):
             [
                 "DEEPSEEK_API_KEY=from-dotenv",
                 "PEXELS_API_KEY=pexels-dotenv",
-                "TARGET_DURATION=90",
+                "TARGET_DURATION=16",
                 "BGM_VOLUME=0.25",
                 "VIDEO_FORMAT=vertical",
             ]
@@ -185,14 +185,14 @@ def test_precedence_defaults_dotenv_environ_cli(tmp_path):
     )
     environ = {
         "PEXELS_API_KEY": "pexels-environ",
-        "TARGET_DURATION": "120",
+        "TARGET_DURATION": "17",
         "LANGUAGE": "Bengali",
     }
-    overrides = {"target_duration": 45, "video_format": None}
+    overrides = {"target_duration": 18, "video_format": None}
     settings = Settings.load(env_file, overrides, environ)
     assert settings.deepseek_api_key == "from-dotenv"
     assert settings.pexels_api_key == "pexels-environ"
-    assert settings.target_duration == 45
+    assert settings.target_duration == 18
     assert settings.bgm_volume == pytest.approx(0.25)
     assert settings.video_format == "vertical"
     assert settings.language == "bn"
@@ -253,6 +253,14 @@ def test_daily_log_settings_defaults_environment_and_validation():
 def test_invalid_values_raise():
     with pytest.raises(ValueError, match="TARGET_DURATION"):
         Settings.load(None, None, {"TARGET_DURATION": "bad"})
+    for duration in (4, 20.1, 21):
+        with pytest.raises(ValueError, match="between 5 and 20 seconds"):
+            Settings(target_duration=duration)
+    assert Settings(target_duration=5).target_duration == 5
+    assert Settings(target_duration=20).target_duration == 20
+    assert Settings.load(None, environ={"TARGET_DURATION": "60"}).target_duration == 15
+    with pytest.raises(ValueError, match="between 5 and 20 seconds"):
+        Settings.load(None, {"target_duration": 21}, {})
     with pytest.raises(ValueError, match="VIDEO_FORMAT"):
         Settings(video_format="wide")
     with pytest.raises(ValueError, match="OUTPUT_RESOLUTION"):
@@ -373,3 +381,63 @@ def test_visual_fallback_settings_defaults_overrides_and_colour_validation(tmp_p
         Settings.load(None, {}, {"CARD_BACKGROUND": "navy"})
     with pytest.raises(ValueError, match="CARD_TEXT_COLOR"):
         Settings.load(None, {}, {"CARD_TEXT_COLOR": "#FFF"})
+
+
+def test_local_footage_settings_default_override_and_validation(tmp_path, monkeypatch):
+    from pipeline import config
+
+    (tmp_path / "assets").mkdir()
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    assert Settings().local_footage_dir == "assets"
+    settings = Settings.load(None, environ={
+        "LOCAL_FOOTAGE_DIR": "assets/my-library", "LOCAL_FOOTAGE_MIN_MATCH": "0.8"})
+    assert settings.local_footage_dir == "assets/my-library"
+    assert settings.local_footage_min_match == 0.8
+    disabled = Settings.load(None, environ={"LOCAL_FOOTAGE_DIR": ""})
+    assert disabled.local_footage_dir == ""
+
+    with pytest.raises(ValueError, match="LOCAL_FOOTAGE_DIR"):
+        Settings(local_footage_dir="../outside")
+    for value in (0.09, 1.01, float("nan"), True, "not-a-number"):
+        with pytest.raises(ValueError, match="LOCAL_FOOTAGE_MIN_MATCH"):
+            Settings(local_footage_min_match=value)
+    with pytest.raises(ValueError, match="LOCAL_FOOTAGE_MIN_MATCH"):
+        Settings.load(None, environ={"LOCAL_FOOTAGE_MIN_MATCH": "bad"})
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "assets" / "escape"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks are unavailable in this Windows environment")
+    with pytest.raises(ValueError, match="LOCAL_FOOTAGE_DIR"):
+        Settings(local_footage_dir="assets/escape")
+
+
+def test_secret_filter_redacts_secrets_inside_non_string_arguments():
+    Settings(deepseek_api_key="sk-secret-value-123")
+    records = []
+
+    class CaptureHandler(logging.Handler):
+        def emit(self, record):
+            records.append(self.format(record))
+
+    logger = logging.getLogger("test_config_redaction_objects")
+    logger.handlers.clear()
+    logger.propagate = False
+    handler = CaptureHandler()
+    handler.addFilter(SecretFilter())
+    logger.addHandler(handler)
+    logger.warning("Provider failed: %s", RuntimeError("bad key sk-secret-value-123"))
+    logger.warning("Plain %d of %s", 3, {"token": "sk-secret-value-123"})
+    assert records and all("sk-secret-value-123" not in line for line in records)
+    assert records[1].startswith("Plain 3 of")
+
+def test_coverr_key_loads_and_is_redacted(tmp_path):
+    assert Settings().coverr_api_key == ""
+    env_file = tmp_path / ".env"
+    env_file.write_text("COVERR_API_KEY=coverr-dotenv-secret-123\n", encoding="utf-8")
+    settings = Settings.load(env_file, {}, {"COVERR_API_KEY": "coverr-environ-secret-456"})
+    assert settings.coverr_api_key == "coverr-environ-secret-456"
+    assert redact("request coverr-environ-secret-456") == "request [REDACTED]"

@@ -20,6 +20,7 @@ test("create a video, finish all steps, play and download through the range prox
   await page.getByRole("radio",{name:/10\s*sec/}).check();
   await page.getByRole("radio",{name:/^Vertical/}).check();
   await page.getByLabel(/Background music/).selectOption("none");
+  await page.getByText("Advanced settings",{exact:true}).click();
   await page.getByLabel("Frame rate").selectOption("25");
   await expect(page.getByLabel("Video effects")).toHaveValue("subtle");
   const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
@@ -56,6 +57,32 @@ test("create a video, finish all steps, play and download through the range prox
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
   await expect(page.getByRole("link",{name:/View clip/})).toHaveAttribute("rel","noopener");
   await page.screenshot({path:"test-results/studio-video.png",fullPage:true});
+});
+
+test("a Bangla job keeps its language through the script and subtitle demo",async({page})=>{
+  await page.goto("/");
+  await page.getByLabel("Video language").selectOption("bn");
+  await page.getByRole("switch",{name:/Choose voice provider/}).check();
+  await page.getByLabel("Voice provider",{exact:true}).selectOption("edge");
+  await expect(page.getByLabel("Narration voice")).toHaveValue("bn-BD-NabanitaNeural");
+  await page.getByLabel(/What's your video about/).fill("বাংলাদেশের সমুদ্রবন্দরের বাণিজ্য");
+  await page.getByRole("radio",{name:/10\s*sec/}).check();
+  await page.getByLabel(/Background music/).selectOption("none");
+  await page.getByRole("switch",{name:/Subtitles/}).check();
+
+  const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  const saved=await (await created).json();
+  expect(saved.options.language).toBe("bn");
+  expect(saved.options.voice).toBe("bn-BD-NabanitaNeural");
+  await expect(page).toHaveURL(/\/jobs\/\d{8}-\d{6}_/);
+  await expect(page.getByText(/· Bangla ·/)).toBeVisible();
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
+
+  const jobId=new URL(page.url()).pathname.split("/").pop();
+  const subtitles=await page.request.get(`/api/jobs/${jobId}/subtitles`);
+  expect(subtitles.ok()).toBe(true);
+  expect(await subtitles.text()).toContain("অফলাইন প্রিভিউ");
 });
 
 test("the newest finished video plays and downloads from the creation sidebar",async({page})=>{
@@ -171,6 +198,7 @@ test("music stays independent when voiceover is toggled",async({page})=>{
 });
 
 test("intelligent search choice and score explanation survive creation",async({page})=>{
+  await page.getByText("Advanced settings",{exact:true}).click();
   await page.getByLabel("Stock video search").selectOption("intelligent");
   await page.getByLabel(/What's your video about/).fill("Ocean waves from an intelligent stock search");
   const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
@@ -183,4 +211,21 @@ test("intelligent search choice and score explanation survive creation",async({p
   await expect(page.getByText("Offline demo ranking; no live search")).toBeVisible();
   await expect(page.getByText(/Semantic relevance · 45% weight/)).toBeVisible();
   await expect(page.getByText(/Metadata continuity · 10% weight/)).toBeVisible();
+});
+
+test("a preset and a reviewed script are used for the video",async({page})=>{
+  await page.getByRole("button",{name:"YouTube Short / Reel"}).click();
+  await expect(page.getByRole("radio",{name:/^Vertical/})).toBeChecked();
+  await page.getByLabel(/What's your video about/).fill("Why the sea is salty");
+  await page.getByRole("button",{name:"Review script first"}).click();
+  const review=page.getByRole("region",{name:"Review your script"});
+  await expect(review).toBeVisible();
+  await review.getByLabel("Scene 1 narration").fill("Rivers carry salt to the sea, one grain at a time.");
+  const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  const request=(await created).request().postDataJSON();
+  expect(request.topic).toBeUndefined();
+  expect(request.script.scenes[0].narration).toBe("Rivers carry salt to the sea, one grain at a time.");
+  expect(request.format).toBe("vertical");
+  await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
 });

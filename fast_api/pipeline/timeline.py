@@ -18,7 +18,8 @@ _LAYER_KEYS = {"kind", "file", "source", "in", "out", "speed", "fit"}
 _EFFECT_KEYS = {"motion", "fade_in", "fade_out", "cutaway", "key_text"}
 _CUTAWAY_KEYS = {"file", "start", "duration"}
 _SOURCE_KEYS = {"scene_index", "role"}
-_AUDIO_KEYS = {"voiceover", "music"}
+_AUDIO_KEYS = {"voiceover", "clip_bed", "music"}
+_CLIP_BED_KEYS = {"file", "volume"}
 _MUSIC_KEYS = {"track", "volume", "ducking"}
 _CAPTION_KEYS = {"file", "style", "burn"}
 
@@ -102,6 +103,31 @@ def build_or_reuse(
     validate(manifest, root, bgm_dir)
     atomic_write(target, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     return manifest, False
+
+
+def expected_sha256(workspace, settings) -> str | None:
+    """Return the manifest hash when its builder inputs still match this workspace."""
+    target = Path(workspace.timeline)
+    if not target.is_file():
+        return None
+    try:
+        manifest = json.loads(target.read_text(encoding="utf-8"))
+        root = Path(workspace.root).resolve()
+        music = manifest.get("audio", {}).get("music") if isinstance(manifest, dict) else None
+        track = music.get("track") if isinstance(music, dict) else None
+        candidates = [root.parents[2] / "assets" / "bgm", root.parent / "assets" / "bgm",
+                      root.parents[1] / "bgm", root.parent / "bgm"]
+        bgm_dir = next((path for path in candidates if path.is_dir()
+                        and (track is None or (path / track).is_file())), candidates[0])
+        validate(manifest, root, bgm_dir)
+        from .render import _timeline_inputs_for_workspace
+        inputs, media_paths = _timeline_inputs_for_workspace(workspace, settings, manifest)
+        digest = inputs_sha256(inputs, media_paths, workspace.path("render/media_hashes.json"))
+        if digest != manifest["inputs"]:
+            return None
+        return canonical_sha256(manifest)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, IndexError):
+        return None
 
 
 def _keys(value: dict, expected: set[str], label: str) -> None:
@@ -227,6 +253,13 @@ def validate(manifest: Any, workspace: Path | str, bgm_dir: Path | str) -> dict:
     _keys(audio, _AUDIO_KEYS, "audio")
     if audio["voiceover"] is not None:
         _resolve_file(audio["voiceover"], root, "audio.voiceover")
+    clip_bed = audio["clip_bed"]
+    if clip_bed is not None:
+        if not isinstance(clip_bed, dict):
+            raise TimelineError("audio.clip_bed must be an object")
+        _keys(clip_bed, _CLIP_BED_KEYS, "audio.clip_bed")
+        _resolve_file(clip_bed["file"], root, "audio.clip_bed.file")
+        _number(clip_bed["volume"], "audio.clip_bed.volume", minimum=0)
     music = audio["music"]
     if music is not None:
         if not isinstance(music, dict):

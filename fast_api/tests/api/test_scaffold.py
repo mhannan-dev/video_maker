@@ -63,6 +63,30 @@ def test_retention_thread_runs_on_startup_repeats_and_stops(
     assert not thread.is_alive()
 
 
+def test_retention_thread_prunes_staged_uploads_even_if_workspace_cleanup_fails(
+    tmp_path, database_engine, monkeypatch, caplog
+):
+    import app.main as main_module
+
+    monkeypatch.delenv("TEMP_RETENTION_DAYS", raising=False)
+    pruned = threading.Event()
+    calls = []
+
+    def fail_workspaces(*args, **kwargs):
+        raise OSError("simulated cleanup failure")
+
+    def prune_uploads(*args, **kwargs):
+        calls.append(args)
+        pruned.set()
+
+    monkeypatch.setattr(main_module, "prune_workspaces", fail_workspaces)
+    monkeypatch.setattr(main_module, "prune_uploads", prune_uploads)
+    application = create_app(tmp_path, engine=database_engine)
+    with TestClient(application):
+        assert pruned.wait(1)
+    assert calls[0] == (tmp_path / "assets/uploads", 20)
+
+
 def test_retention_thread_logs_cleanup_errors_without_failing_startup(
     tmp_path, database_engine, monkeypatch, caplog
 ):

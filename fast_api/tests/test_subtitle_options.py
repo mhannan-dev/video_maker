@@ -192,6 +192,8 @@ def test_burn_disabled_keeps_captions_out_of_video_and_writes_srt(monkeypatch, t
     write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [2])
     ws.voiceover.write_bytes(b"voice")
+    ws.clip(1).parent.mkdir(parents=True, exist_ok=True)
+    ws.clip(1).write_bytes(b"clip")  # the timeline hashes every scene source
     ws.subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n")
     monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
     monkeypatch.setattr(render, "probe_duration", lambda _: 2)

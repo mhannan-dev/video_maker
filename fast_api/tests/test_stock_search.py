@@ -118,6 +118,56 @@ def test_both_providers_pool_once_deduplicate_and_exclude_used(tmp_path,monkeypa
     assert len(result) == 2 and p.call_count == q.call_count == 2
 
 
+def test_local_candidates_are_ranked_before_online_search(tmp_path, monkeypatch):
+    ws = Workspace.create(tmp_path, "local-rank")
+    monkeypatch.setattr(search, "plan_scene", Mock(return_value={"context": "cargo ships",
+        "queries": ["cargo ship"]}))
+    local = clip("local-1", "pexels", "cargo ship at port")
+    local.library_file = "free-stock-video/cargo-ship.mp4"
+    local_search = Mock(return_value=[local])
+    monkeypatch.setattr("pipeline.local_library.search_local", local_search)
+    online = clip("online-1", "pixabay", "cargo ship at sea")
+    pexels = Mock(return_value=[])
+    pixabay = Mock(return_value=[online])
+    monkeypatch.setattr(broll, "search_pexels", pexels)
+    monkeypatch.setattr(broll, "search_pixabay", pixabay)
+
+    result = search.intelligent_candidates({"narration": "cargo ships"}, 1,
+        Settings(stock_search_mode="intelligent", pixabay_api_key="q", stock_max_candidates=2),
+        ws, set(), embedder=FakeEmbedder())
+
+    assert local_search.call_count == 1
+    assert [item.video_id for item in result] == ["local-1"]
+    assert all(item.ranking and item.ranking["components"] for item in result)
+    assert pexels.call_count == pixabay.call_count == 0
+
+
+def test_intelligent_search_uses_online_when_library_has_no_match(tmp_path, monkeypatch):
+    ws = Workspace.create(tmp_path, "online-after-local-miss")
+    monkeypatch.setattr(search, "plan_scene", Mock(return_value={"context": "ocean",
+        "queries": ["ocean"]}))
+    local = Mock(return_value=[])
+    monkeypatch.setattr("pipeline.local_library.search_local", local)
+    online = clip("online-1", "pixabay", "ocean waves")
+    pexels = Mock(return_value=[])
+    pixabay = Mock(return_value=[online])
+    monkeypatch.setattr(broll, "search_pexels", pexels)
+    monkeypatch.setattr(broll, "search_pixabay", pixabay)
+
+    result = search.intelligent_candidates({"narration": "ocean"}, 1,
+        Settings(stock_search_mode="intelligent", pexels_api_key="p", pixabay_api_key="q"),
+        ws, set(), embedder=FakeEmbedder())
+
+    assert [item.video_id for item in result] == ["online-1"]
+    assert local.call_count == pexels.call_count == pixabay.call_count == 1
+    assert result[0].ranking is not None
+
+
+def test_intelligent_rank_version_changes_for_local_priority():
+    assert search.search_options(Settings(stock_search_mode="standard"))["ranking_version"] == 1
+    assert search.search_options(Settings(stock_search_mode="intelligent"))["ranking_version"] == 2
+
+
 def test_intelligent_download_fallback_reuses_ranked_pool(tmp_path,monkeypatch):
     ws = Workspace.create(tmp_path,"scene")
     candidates = Mock(return_value=[clip(1),clip(2,"pixabay")])
@@ -132,6 +182,31 @@ def test_intelligent_download_fallback_reuses_ranked_pool(tmp_path,monkeypatch):
     assert candidates.call_count == 1 and download.call_count == 2
     assert records[0]["provider"] == "pixabay"
     assert "PRIVATE" not in ws.sources.read_text()
+
+
+def test_failed_local_ranked_clip_falls_through_to_online(monkeypatch, tmp_path):
+    from pipeline import local_library
+    ws = Workspace.create(tmp_path, "local-then-online")
+    local = clip("local-bad", "pexels", "ocean waves")
+    local.library_file = "free-stock-video/bad.mp4"
+    online = clip("online-good", "pixabay", "ocean waves")
+    monkeypatch.setattr("pipeline.stock_embeddings.LocalEmbedder", Mock())
+    monkeypatch.setattr(search, "intelligent_candidates", Mock(return_value=[local]))
+    monkeypatch.setattr(local_library, "search_local", Mock(return_value=[local]))
+    monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_pixabay", Mock(return_value=[online]))
+    monkeypatch.setattr(broll, "download_visual", lambda clip, index, settings, workspace:
+        workspace.clip(index).write_bytes(b"bad" if clip.library_file else b"good"))
+    monkeypatch.setattr(broll, "probe", lambda path: {"streams": [{"codec_type": "video",
+        "width": 320 if path.read_bytes() == b"bad" else 1280,
+        "height": 180 if path.read_bytes() == b"bad" else 720}], "format": {"duration": "10"}})
+
+    records = broll.source_broll({"scenes": [{"visual_keyword": "ocean waves"}]},
+        Settings(stock_search_mode="intelligent", pexels_api_key="p", pixabay_api_key="q",
+                 fallback_cards=False, target_duration=5), ws)
+
+    assert records[0]["provider"] == "pixabay"
+    assert records[0]["video_id"] == "online-good"
 
 
 def test_intelligent_uses_unsplash_only_when_no_video_candidates(tmp_path,monkeypatch):
@@ -187,3 +262,22 @@ def test_standard_mode_ignores_intelligent_only_settings():
     before, after = Settings(), Settings(stock_max_candidates=12, stock_search_model="other")
     assert search.search_options(before) == search.search_options(after)
     assert render_fingerprint(before) == render_fingerprint(after)
+
+def test_coverr_joins_the_intelligent_video_pool(tmp_path, monkeypatch):
+    ws = Workspace.create(tmp_path, "coverr-rank")
+    monkeypatch.setattr(search, "plan_scene", Mock(return_value={"context": "city night",
+        "queries": ["city night"]}))
+    monkeypatch.setattr("pipeline.local_library.search_local", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_pixabay", Mock(return_value=[]))
+    coverr = clip("coverr-1", "coverr", "city street at night")
+    monkeypatch.setattr(broll, "search_coverr", Mock(return_value=[coverr]))
+    monkeypatch.setattr(broll, "search_commons", Mock(return_value=[]))
+    monkeypatch.setattr(broll, "search_archive", Mock(return_value=[]))
+
+    result = search.intelligent_candidates({"narration": "city night"}, 1,
+        Settings(stock_search_mode="intelligent", coverr_api_key="c"),
+        ws, set(), embedder=FakeEmbedder())
+
+    assert [item.provider for item in result] == ["coverr"]
+    assert result[0].ranking is not None

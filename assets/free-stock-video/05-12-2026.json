@@ -1,0 +1,367 @@
+{
+  "source": "Pexels video search: 'foggy street night', 'misty night walk' (first page of each)",
+  "license": "Pexels License",
+  "license_url": "https://www.pexels.com/license/",
+  "download_folder": "assets/free-stock-video",
+  "per_day": 5,
+  "status_values": [
+    "pending",
+    "downloading",
+    "downloaded",
+    "failed",
+    "skipped"
+  ],
+  "videos": [
+    {
+      "id": 30340086,
+      "title": "Misty night walk in foggy city street",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/misty-night-walk-in-foggy-city-street-30340086/",
+      "status": "downloaded",
+      "file": "pexels-misty-night-walk-in-foggy-city-street-30340086.mp4",
+      "scheduled_for": "2026-12-05"
+    },
+    {
+      "id": 30339963,
+      "title": "Misty night walk in foggy city street",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/misty-night-walk-in-foggy-city-street-30339963/",
+      "status": "downloaded",
+      "file": "pexels-misty-night-walk-in-foggy-city-street-30339963.mp4",
+      "scheduled_for": "2026-12-05"
+    },
+    {
+      "id": 30340084,
+      "title": "Misty night walk in foggy cityscape",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/misty-night-walk-in-foggy-cityscape-30340084/",
+      "status": "downloaded",
+      "file": "pexels-misty-night-walk-in-foggy-cityscape-30340084.mp4",
+      "scheduled_for": "2026-12-06"
+    },
+    {
+      "id": 11792115,
+      "title": "Back view of a man walking in the street on a foggy winter night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/back-view-of-a-man-walking-in-the-street-on-a-foggy-winter-night-11792115/",
+      "status": "downloaded",
+      "file": "pexels-back-view-of-a-man-walking-in-the-street-on-a-foggy-winter-night-11792115.mp4",
+      "scheduled_for": "2026-12-06"
+    },
+    {
+      "id": 11792112,
+      "title": "A man walking in the street on a foggy night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/a-man-walking-in-the-street-on-a-foggy-night-11792112/",
+      "status": "downloaded",
+      "file": "pexels-a-man-walking-in-the-street-on-a-foggy-night-11792112.mp4",
+      "scheduled_for": "2026-12-06"
+    },
+    {
+      "id": 34679314,
+      "title": "Moody evening walk under streetlights",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/moody-evening-walk-under-streetlights-34679314/",
+      "status": "downloaded",
+      "file": "pexels-moody-evening-walk-under-streetlights-34679314.mp4",
+      "scheduled_for": "2026-12-06"
+    },
+    {
+      "id": 29725268,
+      "title": "Misty evening walk in foggy park",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/misty-evening-walk-in-foggy-park-29725268/",
+      "status": "downloaded",
+      "file": "pexels-misty-evening-walk-in-foggy-park-29725268-1080p.mp4",
+      "scheduled_for": "2026-12-06"
+    },
+    {
+      "id": 29725266,
+      "title": "Mysterious foggy park with silhouetted figures",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/mysterious-foggy-park-with-silhouetted-figures-29725266/",
+      "status": "downloaded",
+      "file": "pexels-mysterious-foggy-park-with-silhouetted-figures-29725266-1080p.mp4",
+      "scheduled_for": "2026-12-07"
+    },
+    {
+      "id": 11839720,
+      "title": "Person walking at night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/person-walking-at-night-11839720/",
+      "status": "downloaded",
+      "file": "pexels-person-walking-at-night-11839720-1080p.mp4",
+      "scheduled_for": "2026-12-07"
+    },
+    {
+      "id": 11839713,
+      "title": "Man walking on sidewalk at night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/man-walking-on-sidewalk-at-night-11839713/",
+      "status": "downloaded",
+      "file": "pexels-man-walking-on-sidewalk-at-night-11839713-1080p.mp4",
+      "scheduled_for": "2026-12-07"
+    },
+    {
+      "id": 11839819,
+      "title": "People walking in city at night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/people-walking-in-city-at-night-11839819/",
+      "status": "downloaded",
+      "file": "pexels-people-walking-in-city-at-night-11839819-1080p.mp4",
+      "scheduled_for": "2026-12-07"
+    },
+    {
+      "id": 11839648,
+      "title": "People walking in city at night during rainfall",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/people-walking-in-city-at-night-during-rainfall-11839648/",
+      "status": "downloaded",
+      "file": "pexels-people-walking-in-city-at-night-during-rainfall-11839648-1080p.mp4",
+      "scheduled_for": "2026-12-07"
+    },
+    {
+      "id": 11349329,
+      "title": "Silhouette of a hooded person walking at night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/silhouette-of-a-hooded-person-walking-at-night-11349329/",
+      "status": "downloaded",
+      "file": "pexels-silhouette-of-a-hooded-person-walking-at-night-11349329-1080p.mp4",
+      "scheduled_for": "2026-12-08"
+    },
+    {
+      "id": 3427370,
+      "title": "A man walking in darkness of the night",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/a-man-walking-in-darkness-of-the-night-3427370/",
+      "status": "downloaded",
+      "file": "pexels-a-man-walking-in-darkness-of-the-night-3427370-1080p.mp4",
+      "scheduled_for": "2026-12-08"
+    },
+    {
+      "id": 11790102,
+      "title": "An elderly man street musician plays the harmonica on a foggy night in novosibirsk",
+      "group": "misty-walk",
+      "url": "https://www.pexels.com/video/an-elderly-man-street-musician-plays-the-harmonica-on-a-foggy-night-in-novosibirsk-11790102/",
+      "status": "downloaded",
+      "file": "pexels-an-elderly-man-street-musician-plays-the-harmonica-on-a-foggy-night-in-novosibirsk-11790102-1080p.mp4",
+      "scheduled_for": "2026-12-08"
+    },
+    {
+      "id": 11839732,
+      "title": "Man walking with flashlight at night",
+      "group": "flashlight-forest",
+      "url": "https://www.pexels.com/video/man-walking-with-flashlight-at-night-11839732/",
+      "status": "downloaded",
+      "file": "pexels-man-walking-with-flashlight-at-night-11839732-1080p.mp4",
+      "scheduled_for": "2026-12-08"
+    },
+    {
+      "id": 11839716,
+      "title": "Person walking at night with flashlight",
+      "group": "flashlight-forest",
+      "url": "https://www.pexels.com/video/person-walking-at-night-with-flashlight-11839716/",
+      "status": "downloaded",
+      "file": "pexels-person-walking-at-night-with-flashlight-11839716-1080p.mp4",
+      "scheduled_for": "2026-12-08"
+    },
+    {
+      "id": 11839715,
+      "title": "Man walking among trees with flashlight at night",
+      "group": "flashlight-forest",
+      "url": "https://www.pexels.com/video/man-walking-among-trees-with-flashlight-at-night-11839715/",
+      "status": "downloaded",
+      "file": "pexels-man-walking-among-trees-with-flashlight-at-night-11839715-1080p.mp4",
+      "scheduled_for": "2026-12-09"
+    },
+    {
+      "id": 11792116,
+      "title": "A man with a flashlight walking in a park at night",
+      "group": "flashlight-forest",
+      "url": "https://www.pexels.com/video/a-man-with-a-flashlight-walking-in-a-park-at-night-11792116/",
+      "status": "downloaded",
+      "file": "pexels-a-man-with-a-flashlight-walking-in-a-park-at-night-11792116-1080p.mp4",
+      "scheduled_for": "2026-12-09"
+    },
+    {
+      "id": 16600667,
+      "title": "A man walking through a foggy forest",
+      "group": "flashlight-forest",
+      "url": "https://www.pexels.com/video/a-man-walking-through-a-foggy-forest-16600667/",
+      "status": "downloaded",
+      "file": "pexels-a-man-walking-through-a-foggy-forest-16600667-1080p.mp4",
+      "scheduled_for": "2026-12-09"
+    },
+    {
+      "id": 3427514,
+      "title": "A person walking alone in a dark forest",
+      "group": "flashlight-forest",
+      "url": "https://www.pexels.com/video/a-person-walking-alone-in-a-dark-forest-3427514/",
+      "status": "downloaded",
+      "file": "pexels-a-person-walking-alone-in-a-dark-forest-3427514-1080p.mp4",
+      "scheduled_for": "2026-12-09"
+    },
+    {
+      "id": 30339954,
+      "title": "Misty nighttime city street with headlights in fog",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/misty-nighttime-city-street-with-headlights-in-fog-30339954/",
+      "status": "downloaded",
+      "file": "pexels-misty-nighttime-city-street-with-headlights-in-fog-30339954-1080p.mp4",
+      "scheduled_for": "2026-12-09"
+    },
+    {
+      "id": 34964489,
+      "title": "Misty night city street with soft ambient lighting",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/misty-night-city-street-with-soft-ambient-lighting-34964489/",
+      "status": "downloaded",
+      "file": "pexels-misty-night-city-street-with-soft-ambient-lighting-34964489-1080p.mp4",
+      "scheduled_for": "2026-12-10"
+    },
+    {
+      "id": 29615708,
+      "title": "Moody night traffic scene with fog",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/moody-night-traffic-scene-with-fog-29615708/",
+      "status": "downloaded",
+      "file": "pexels-moody-night-traffic-scene-with-fog-29615708-1080p.mp4",
+      "scheduled_for": "2026-12-10"
+    },
+    {
+      "id": 36637655,
+      "title": "Moody urban night scene with traffic in fog",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/moody-urban-night-scene-with-traffic-in-fog-36637655/",
+      "status": "downloaded",
+      "file": "pexels-moody-urban-night-scene-with-traffic-in-fog-36637655-1080p.mp4",
+      "scheduled_for": "2026-12-10"
+    },
+    {
+      "id": 30339957,
+      "title": "Misty night ride through foggy city streets",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/misty-night-ride-through-foggy-city-streets-30339957/",
+      "status": "downloaded",
+      "file": "pexels-misty-night-ride-through-foggy-city-streets-30339957-1080p.mp4",
+      "scheduled_for": "2026-12-10"
+    },
+    {
+      "id": 34964488,
+      "title": "Foggy night street scene with car lights",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/foggy-night-street-scene-with-car-lights-34964488/",
+      "status": "downloaded",
+      "file": "pexels-foggy-night-street-scene-with-car-lights-34964488-1080p.mp4",
+      "scheduled_for": "2026-12-10"
+    },
+    {
+      "id": 29615714,
+      "title": "Moody urban crosswalk in foggy night scene",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/moody-urban-crosswalk-in-foggy-night-scene-29615714/",
+      "status": "downloaded",
+      "file": "pexels-moody-urban-crosswalk-in-foggy-night-scene-29615714-1080p.mp4",
+      "scheduled_for": "2026-12-11"
+    },
+    {
+      "id": 34964493,
+      "title": "Cyclist rides through foggy night street",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/cyclist-rides-through-foggy-night-street-34964493/",
+      "status": "downloading",
+      "file": "pexels-cyclist-rides-through-foggy-night-street-34964493-1080p.mp4",
+      "scheduled_for": "2026-12-11"
+    },
+    {
+      "id": 15722036,
+      "title": "Night traffic on a dark and foggy city avenue",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/night-traffic-on-a-dark-and-foggy-city-avenue-15722036/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-11"
+    },
+    {
+      "id": 30339960,
+      "title": "Moody foggy night street scene in liverpool",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/moody-foggy-night-street-scene-in-liverpool-30339960/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-11"
+    },
+    {
+      "id": 11387529,
+      "title": "Vehicles stopping at traffic lights on a foggy night",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/vehicles-stopping-at-traffic-lights-on-a-foggy-night-11387529/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-11"
+    },
+    {
+      "id": 34964501,
+      "title": "Nighttime urban traffic at foggy intersection",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/nighttime-urban-traffic-at-foggy-intersection-34964501/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-12"
+    },
+    {
+      "id": 29615709,
+      "title": "Misty city street with car headlights at night",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/misty-city-street-with-car-headlights-at-night-29615709/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-12"
+    },
+    {
+      "id": 30339959,
+      "title": "Moody foggy night in cobblestone alley",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/moody-foggy-night-in-cobblestone-alley-30339959/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-12"
+    },
+    {
+      "id": 29725270,
+      "title": "Serene foggy street with illuminated lamp posts",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/serene-foggy-street-with-illuminated-lamp-posts-29725270/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-12"
+    },
+    {
+      "id": 15040626,
+      "title": "Street lights on a foggy night by the sea",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/street-lights-on-a-foggy-night-by-the-sea-15040626/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-12"
+    },
+    {
+      "id": 10123830,
+      "title": "Bus driving in city at night",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/bus-driving-in-city-at-night-10123830/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-13"
+    },
+    {
+      "id": 28574125,
+      "title": "Nighttime cityscape view from halifax tower",
+      "group": "foggy-street",
+      "url": "https://www.pexels.com/video/nighttime-cityscape-view-from-halifax-tower-28574125/",
+      "status": "pending",
+      "file": null,
+      "scheduled_for": "2026-12-13"
+    }
+  ]
+}

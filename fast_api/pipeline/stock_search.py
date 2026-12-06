@@ -5,6 +5,7 @@ import logging
 import math
 import re
 
+from . import dedupe as dedupe_module
 from .stock_embeddings import LocalEmbedder, VectorIndex, MODEL
 from .workspace import read_json, write_json
 
@@ -27,7 +28,7 @@ def search_options(settings):
             "queries":settings.stock_max_queries, "candidates":settings.stock_max_candidates,
             "min_short_side":settings.stock_min_short_side,
             "embedding":MODEL+"@"+str(revision) if settings.stock_search_mode=="intelligent" else None,
-            "ranking_version":1}
+            "ranking_version":2}
 
 
 def public_ranking(value):
@@ -50,11 +51,23 @@ def broll_inputs(script, settings):
 
 def broll_settings(settings):
     """Every settings-derived B-roll input; the single definition shared with the render fingerprint."""
+    from hashlib import sha256
+    from .local_library import library_fingerprint
+    local_fingerprint = library_fingerprint(settings)
+    # Keep empty/disabled libraries out of legacy B-roll manifests. A non-empty
+    # library is fingerprinted so adding/removing footage refreshes sourced clips.
+    empty_digest = sha256(b"[]").hexdigest()
+    library_option = ({"local_library":local_fingerprint}
+                      if local_fingerprint["entries_sha256"] != empty_digest else {})
+    providers = {"pexels":bool(settings.pexels_api_key),
+                 "pixabay":bool(settings.pixabay_api_key),
+                 "unsplash":bool(settings.unsplash_access_key)}
+    if settings.coverr_api_key:
+        providers["coverr"] = True
     return {"format":settings.video_format, "resolution":settings.output_resolution,
+            **library_option,
             "search":search_options(settings),
-            "providers":{"pexels":bool(settings.pexels_api_key),
-                         "pixabay":bool(settings.pixabay_api_key),
-                         "unsplash":bool(settings.unsplash_access_key)},
+            "providers":providers,
             "visual_fallbacks":{"photos":settings.fallback_photos,
                                 "cards":settings.fallback_cards,
                                 "keyword":settings.fallback_keyword if not settings.fallback_cards else None},
@@ -159,42 +172,85 @@ def rank_candidates(clips, plan, settings, semantic, previous=None):
     return sorted(ranked,key=lambda clip:(-clip.ranking["total"],clip.provider,clip.video_id))
 
 
-def intelligent_candidates(scene, index, settings, workspace, used, previous=None, embedder=None):
-    from .broll import search_pexels, search_pixabay, search_unsplash
+def _unused_candidate(clip, used, dedupe, rejected):
+    identity = (clip.provider, clip.video_id)
+    last_used = dedupe.identity_last_used(*identity) if dedupe is not None else None
+    if identity in used or last_used is not None:
+        if dedupe is not None:
+            dedupe_module.remember_rejected(rejected, clip, last_used)
+        return False
+    return True
+
+
+def intelligent_candidates(scene, index, settings, workspace, used, previous=None, embedder=None,
+                           dedupe=None, rejected=None):
+    from .broll import (search_pexels, search_pixabay, search_coverr, search_unsplash,
+                        search_commons, search_archive, search_commons_photos, search_archive_photos)
+    from .local_library import search_local
     plan = plan_scene(scene,settings,workspace,index)
-    pool = {}
+    local_pool = {}
     for query in plan["queries"]:
-        batches = []
-        for key, search in ((settings.pexels_api_key,search_pexels),(settings.pixabay_api_key,search_pixabay)):
-            if not key:
-                continue
-            try:
-                batches.append(list(search(query,key,settings))[:10])
-            except Exception:
-                logger.warning("Scene %s: stock provider search unavailable",index)
-        for offset in range(10):
-            for batch in batches:
-                if offset<len(batch):
-                    clip = batch[offset]
-                    identity = (clip.provider,clip.video_id)
-                    if identity not in used and len(pool)<settings.stock_max_candidates:
-                        pool.setdefault(identity,clip)
-        if len(pool)>=settings.stock_max_candidates:
+        try:
+            batch = list(search_local(query, None, settings))[:10]
+        except Exception:
+            logger.warning("Scene %s: local footage search unavailable", index)
+            batch = []
+        for clip in batch:
+            identity = (clip.provider, clip.video_id)
+            if (len(local_pool) < settings.stock_max_candidates
+                    and _unused_candidate(clip, used, dedupe, rejected)):
+                local_pool.setdefault(identity, clip)
+        if len(local_pool) >= settings.stock_max_candidates:
             break
-    clips = list(pool.values())
-    if not clips and settings.unsplash_access_key:
+    # Local hits are ranked first and online video search is deferred until every
+    # matching local candidate has failed validation in the caller.
+    clips = list(local_pool.values())
+    if not clips:
+        online_pool = {}
+        for query in plan["queries"]:
+            batches = []
+            for key, search in ((settings.pexels_api_key, search_pexels),
+                                (settings.pixabay_api_key, search_pixabay),
+                                (settings.coverr_api_key, search_coverr),
+                                (None, search_commons), (None, search_archive)):
+                if not key and search not in (search_commons, search_archive):
+                    continue
+                try:
+                    batches.append(list(search(query, key, settings))[:10])
+                except Exception:
+                    logger.warning("Scene %s: stock provider search unavailable", index)
+            for offset in range(10):
+                for batch in batches:
+                    if offset < len(batch):
+                        clip = batch[offset]
+                        identity = (clip.provider, clip.video_id)
+                        if (len(online_pool) < settings.stock_max_candidates
+                                and _unused_candidate(clip, used, dedupe, rejected)):
+                            online_pool.setdefault(identity, clip)
+            if len(online_pool) >= settings.stock_max_candidates:
+                break
+        clips = list(online_pool.values())
+    if not clips:
         # Photos are a last resort: never let them outrank an available video.
         photos = {}
         for query in plan["queries"]:
-            try:
-                batch = list(search_unsplash(query,settings.unsplash_access_key,settings))[:10]
-            except Exception:
-                logger.warning("Scene %s: Unsplash search unavailable",index)
-                continue
-            for clip in batch:
-                identity = (clip.provider,clip.video_id)
-                if identity not in used and len(photos)<settings.stock_max_candidates:
-                    photos.setdefault(identity,clip)
+            photo_searches = []
+            if settings.unsplash_access_key:
+                photo_searches.append((settings.unsplash_access_key,search_unsplash))
+            photo_searches.extend(((None,search_commons_photos),(None,search_archive_photos)))
+            for key, search in photo_searches:
+                try:
+                    batch = list(search(query,key,settings))[:10]
+                except Exception:
+                    logger.warning("Scene %s: photo provider search unavailable",index)
+                    continue
+                for clip in batch:
+                    identity = (clip.provider,clip.video_id)
+                    if (len(photos)<settings.stock_max_candidates
+                            and _unused_candidate(clip, used, dedupe, rejected)):
+                        photos.setdefault(identity,clip)
+                if len(photos)>=settings.stock_max_candidates:
+                    break
             if len(photos)>=settings.stock_max_candidates:
                 break
         clips = list(photos.values())

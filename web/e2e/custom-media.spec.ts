@@ -58,17 +58,18 @@ test("own script, voice recording and a scene clip finish with creator credits",
   await details.getByRole("checkbox",{name:/Keep clip sound for scene 1/}).check();
   await details.getByLabel("Use my voice recording").setInputFiles({name:"voice.wav",mimeType:"audio/wav",buffer:wavFile()});
   await expect(details.getByText("voice.wav")).toBeVisible();
-  await expect(details.getByText("Set by your recording.")).toBeVisible();
+  await expect(page.getByText("Set by your recording.")).toBeVisible();
 
-  const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
+  const created=page.waitForRequest(result=>result.url().endsWith("/api/jobs")&&result.method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
-  const job=await (await created).json();
+  const job=JSON.parse((await created).postData()!);
   expect(job.script.scenes.map((scene:{narration:string})=>scene.narration).join(" ")).toBe(script);
   expect(job.voice_upload_id).toEqual(expect.any(String));
   expect(job.scene_clips).toEqual([{scene:1,upload_id:expect.any(String),keep_audio:true}]);
-  expect(job.options.custom_script).toBe(true);
-  expect(job.options.voice_recording).toBe(true);
-  expect(job.options.user_clip_count).toBe(1);
+  expect(job.voiceover_enabled).toBe(true);
+  expect(job).not.toHaveProperty("topic");
+  expect(job).not.toHaveProperty("voice");
+  expect(job).not.toHaveProperty("tts_provider");
 
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
   await expect(page.getByText(/Your recording/)).toBeVisible();
@@ -92,7 +93,7 @@ test("a 60 MB clip arrives intact through the production /api proxy",async({page
   const target=testInfo.outputPath("big-clip.mp4");
   fs.mkdirSync(path.dirname(target),{recursive:true});
   if(!fs.existsSync(target)||fs.statSync(target).size<60*1024*1024){
-    execFileSync(ffmpegPath(),["-y","-f","lavfi","-i","testsrc2=size=1280x720:rate=30","-t","20","-c:v","mpeg4","-b:v","30M","-an",target],{stdio:"ignore"});
+    execFileSync(ffmpegPath(),["-y","-f","lavfi","-i","testsrc2=size=1280x720:rate=30","-t","20","-c:v","libx264","-preset","ultrafast","-b:v","30M","-maxrate","30M","-bufsize","60M","-x264-params","nal-hrd=cbr","-pix_fmt","yuv420p","-an",target],{stdio:"ignore"});
   }
   const bytes=fs.readFileSync(target);
   expect(bytes.length).toBeGreaterThanOrEqual(60*1024*1024);

@@ -1,5 +1,6 @@
 import pytest
 
+from pipeline import custom_media
 from app import uploads
 from pipeline.workspace import read_json
 from tests.api.test_api import client  # noqa: F401  (pytest fixture)
@@ -18,7 +19,7 @@ def fake_probe(monkeypatch):
         if not str(path).endswith((".mp3", ".wav", ".m4a")):
             streams.insert(0, {"codec_type": "video", "width": 640, "height": 360})
         return {"streams": streams, "format": {"duration": "20.0"}}
-    monkeypatch.setattr(uploads, "probe", probe)
+    monkeypatch.setattr(custom_media, "probe", probe)
 
 
 @pytest.fixture

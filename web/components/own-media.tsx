@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api, deleteUpload, FieldErrors, uploadFile } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { ActionError, api, deleteUpload, FieldErrors, uploadFile } from "@/lib/api";
 import type { CreatorScript, LanguageCode, ScriptScene, SplitScriptResult } from "@/lib/types";
 
 export interface OwnClip {
@@ -17,8 +17,17 @@ export interface OwnMediaValue {
   voiceUploadId: string | null;
   voiceFilename: string | null;
   clips: Record<number, OwnClip>;
+  /** An upload is still running; the job must wait for it. */
+  uploading: boolean;
+  /** A problem the creator must fix before creating the video, or null. */
+  problem: string | null;
 }
-export const EMPTY_OWN_MEDIA: OwnMediaValue = { script: null, voiceUploadId: null, voiceFilename: null, clips: {} };
+export const EMPTY_OWN_MEDIA: OwnMediaValue = { script: null, voiceUploadId: null, voiceFilename: null, clips: {}, uploading: false, problem: null };
+
+/** Delete uploads that no longer belong to the form; retention cleans up anything this misses. */
+function discard(ids: (string | undefined | null)[]) {
+  for (const id of ids) if (id) deleteUpload(id).catch(() => undefined);
+}
 
 function messageOf(error: unknown) {
   if (error instanceof FieldErrors) return Object.values(error.fields)[0] || error.message;
@@ -37,35 +46,49 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
   const [clips, setClips] = useState<Record<number, OwnClip>>({});
   const [clipProgress, setClipProgress] = useState<Record<number, number>>({});
   const [error, setError] = useState("");
+  // Bumped when uploads stop belonging to the form; an upload finishing afterwards is discarded.
+  // Clips belong to scene numbers (a re-split invalidates them); the recording belongs to the text.
+  const clipGeneration = useRef(0);
+  const voiceGeneration = useRef(0);
+  const uploading = voiceProgress !== null || Object.keys(clipProgress).length > 0;
+  const emptyKeyword = scenes ? scenes.findIndex(scene => !scene.visual_keyword.trim()) : -1;
+  const problem = emptyKeyword >= 0 ? `Give scene ${emptyKeyword + 1} a visual keyword.` : null;
 
   useEffect(() => {
     onChange({
-      script: scenes ? { title: title.trim() || "My video", scenes } : null,
+      script: scenes ? { title: title.trim() || "My video", scenes: scenes.map(scene => ({ ...scene, visual_keyword: scene.visual_keyword.trim() })) } : null,
       voiceUploadId: voice?.uploadId ?? null,
       voiceFilename: voice?.filename ?? null,
       clips,
+      uploading,
+      problem,
     });
-  }, [onChange, scenes, title, voice, clips]);
+  }, [onChange, scenes, title, voice, clips, uploading, problem]);
+
+  /** Forget scenes and uploads; in-flight uploads are ignored and deleted when they finish. */
+  function resetMedia() {
+    clipGeneration.current += 1;
+    voiceGeneration.current += 1;
+    discard([voice?.uploadId, ...Object.values(clips).map(clip => clip.uploadId)]);
+    setVoice(null); setVoiceProgress(null); setClips({}); setClipProgress({});
+  }
 
   function toggleEnabled(next: boolean) {
     setEnabled(next);
     setError("");
     if (!next) {
       setText(""); setTitle(""); setScenes(null); setFallback(false);
-      setVoice(null); setVoiceProgress(null); setClips({}); setClipProgress({});
+      resetMedia();
     }
   }
 
   function changeText(value: string) {
     setText(value);
     // The creator's words changed, so old scenes and uploads no longer match.
+    if (scenes || voice || uploading || Object.keys(clips).length) resetMedia();
     setScenes(null);
     setTitle("");
     setFallback(false);
-    setVoice(null);
-    setVoiceProgress(null);
-    setClips({});
-    setClipProgress({});
     setError("");
   }
 
@@ -78,6 +101,9 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
         method: "POST",
         body: JSON.stringify({ text: value, language, duration }),
       });
+      // New scenes: clips belonged to the old scene numbers. The recording still matches the text.
+      clipGeneration.current += 1;
+      discard(Object.values(clips).map(clip => clip.uploadId));
       setTitle(result.title || value.split(/\r?\n/)[0].slice(0, 200));
       setScenes(result.scenes);
       setFallback(result.fallback);
@@ -99,16 +125,20 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
   }
 
   async function chooseClip(scene: number, file: File | undefined) {
-    if (!file) return;
+    if (!file || clipProgress[scene] !== undefined) return;
+    const started = clipGeneration.current;
     setError("");
     setClipProgress(current => ({ ...current, [scene]: 0 }));
     try {
-      const record = await uploadFile("clip", file, percent => setClipProgress(current => ({ ...current, [scene]: percent })));
+      const record = await uploadFile("clip", file, percent => {
+        if (clipGeneration.current === started) setClipProgress(current => ({ ...current, [scene]: percent }));
+      });
+      if (clipGeneration.current !== started) { discard([record.id]); return; }
       setClips(current => ({ ...current, [scene]: { uploadId: record.id, filename: record.filename, keepAudio: current[scene]?.keepAudio ?? false } }));
     } catch (reason) {
-      setError(messageOf(reason));
+      if (clipGeneration.current === started) setError(messageOf(reason));
     } finally {
-      setClipProgress(current => { const next = { ...current }; delete next[scene]; return next; });
+      if (clipGeneration.current === started) setClipProgress(current => { const next = { ...current }; delete next[scene]; return next; });
     }
   }
 
@@ -117,21 +147,23 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
     if (!clip) return;
     setError("");
     try { await deleteUpload(clip.uploadId); }
-    catch (reason) { setError(messageOf(reason)); return; }
+    catch (reason) { if (!(reason instanceof ActionError && reason.status === 404)) { setError(messageOf(reason)); return; } }
     setClips(current => { const next = { ...current }; delete next[scene]; return next; });
   }
 
   async function chooseVoice(file: File | undefined) {
-    if (!file) return;
+    if (!file || voiceProgress !== null) return;
+    const started = voiceGeneration.current;
     setError("");
     setVoiceProgress(0);
     try {
-      const record = await uploadFile("voice", file, setVoiceProgress);
+      const record = await uploadFile("voice", file, percent => { if (voiceGeneration.current === started) setVoiceProgress(percent); });
+      if (voiceGeneration.current !== started) { discard([record.id]); return; }
       setVoice({ uploadId: record.id, filename: record.filename });
     } catch (reason) {
-      setError(messageOf(reason));
+      if (voiceGeneration.current === started) setError(messageOf(reason));
     } finally {
-      setVoiceProgress(null);
+      if (voiceGeneration.current === started) setVoiceProgress(null);
     }
   }
 
@@ -139,7 +171,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
     if (!voice) return;
     setError("");
     try { await deleteUpload(voice.uploadId); }
-    catch (reason) { setError(messageOf(reason)); return; }
+    catch (reason) { if (!(reason instanceof ActionError && reason.status === 404)) { setError(messageOf(reason)); return; } }
     setVoice(null);
   }
 
@@ -174,14 +206,15 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
               <strong>Scene {number}</strong>
               <p className="field-hint">{scene.narration}</p>
               <label htmlFor={`own-keyword-${number}`}>Scene {number} visual keyword</label>
-              <input id={`own-keyword-${number}`} value={scene.visual_keyword} maxLength={60} onChange={event => changeKeyword(index, event.target.value)} />
+              <input id={`own-keyword-${number}`} value={scene.visual_keyword} maxLength={60} required aria-invalid={!scene.visual_keyword.trim()} aria-describedby={!scene.visual_keyword.trim() ? `own-keyword-error-${number}` : undefined} onChange={event => changeKeyword(index, event.target.value)} />
+              {!scene.visual_keyword.trim() && <p id={`own-keyword-error-${number}`} className="error-text">Give scene {number} a visual keyword.</p>}
               {clip ? <div className="field-row">
                 <span className="field-hint">{clip.filename}</span>
                 <button type="button" className="text-link" onClick={() => removeClip(number)}>Remove clip from scene {number}</button>
               </div> : <div className="field-row">
                 <div className="field">
                   <label htmlFor={`own-clip-${number}`}>Add your clip for scene {number}</label>
-                  <input id={`own-clip-${number}`} type="file" accept=".mp4,.mov,.webm" onChange={event => chooseClip(number, event.target.files?.[0])} />
+                  <input id={`own-clip-${number}`} type="file" accept=".mp4,.mov,.webm" disabled={progress !== undefined} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; chooseClip(number, file); }} />
                 </div>
                 {progress !== undefined && <p className="field-hint" role="status">Uploading clip for scene {number}… {progress}%</p>}
               </div>}
@@ -199,7 +232,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
             <button type="button" className="text-link" onClick={removeVoice}>Remove voice recording</button>
           </div> : <>
             <label htmlFor="own-voice-file">Use my voice recording</label>
-            <input id="own-voice-file" type="file" accept=".mp3,.wav,.m4a" disabled={!scenes} onChange={event => chooseVoice(event.target.files?.[0])} />
+            <input id="own-voice-file" type="file" accept=".mp3,.wav,.m4a" disabled={!scenes || voiceProgress !== null} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; chooseVoice(file); }} />
             {voiceProgress !== null && <p className="field-hint" role="status">Uploading voice recording… {voiceProgress}%</p>}
             <p className="field-hint">MP3, WAV or M4A. The recording becomes the narration and sets the video length.</p>
           </>}

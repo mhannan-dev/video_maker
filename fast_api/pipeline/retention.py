@@ -199,8 +199,10 @@ def _upload_file(folder: Path, name: object) -> Path | None:
     """The record's media file, only when it stays inside its upload folder."""
     if not isinstance(name, str) or Path(name).name != name:
         return None
+    if (folder / name).is_symlink():
+        return None
     path = (folder / name).resolve()
-    if path.parent != folder or path.is_symlink() or not path.is_file():
+    if path.parent != folder or not path.is_file():
         return None
     return path
 
@@ -235,6 +237,12 @@ def _prune_upload_folder(
         if created is None or created.timestamp() >= cutoff:
             continue
 
+        try:
+            # A job may have claimed it since the first read; never delete a used upload.
+            if (read_json(entry) or {}).get("used_by_job"):
+                continue
+        except (OSError, ValueError):
+            continue
         media = _upload_file(folder, record.get("file"))
         freed = 0
         if media is not None:

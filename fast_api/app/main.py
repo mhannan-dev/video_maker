@@ -15,8 +15,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from .jobs import JobStore, scrub
 from .runner import JobRunner
 from .options import OptionService, bgm_files
-from .schemas import CreateJob, QuickLogin, SplitScript
-from pipeline.script_gen import split_script
+from dataclasses import replace
+from .schemas import CreateJob, DraftScript, QuickLogin, SplitScript
+from pipeline.script_gen import compose_script, scene_count_range, split_script
 from .audio_library import ImportTrack, import_track, track_info, MAX_REQUEST_BYTES
 from .uploads import (UploadError, UploadStore, creator_media, media_options, prepare_workspace,
                       public as public_upload)
@@ -42,13 +43,30 @@ from pipeline.config import Settings, redact
 from pipeline.languages import LANGUAGES
 from pipeline.daily_logging import configure_daily_logging
 from pipeline.paths import CODE_ROOT, PROJECT_ROOT
-from pipeline.retention import prune_workspaces
+from pipeline.retention import prune_uploads, prune_workspaces
 from pipeline.workspace import read_json
 
 
 class PublicJSONResponse(JSONResponse):
     def render(self, content):
         return super().render(scrub(content))
+
+
+def public_draft(script):
+    """Only the fields a creator script accepts, trimmed to its limits."""
+    return {"title": str(script.get("title", "")).strip()[:200] or "My video",
+            "scenes": [{"narration": str(scene["narration"]).strip()[:2000],
+                        "visual_keyword": str(scene["visual_keyword"]).strip()[:60]}
+                       for scene in script["scenes"][:40]]}
+
+
+def sample_draft(topic, duration):
+    """Deterministic draft for the fake pipeline: one scene per allowed minimum, no network."""
+    count, _ = scene_count_range(duration)
+    subject = " ".join(topic.split())[:80]
+    return {"title": subject[:200] or "My video",
+            "scenes": [{"narration": f"Scene {number} about {subject}.", "visual_keyword": f"sample scene {number}"}
+                       for number in range(1, count + 1)]}
 
 WEB_HOST = os.environ.get("WEB_HOST", "127.0.0.1")
 WEB_PORT = int(os.environ.get("WEB_PORT", "8000"))
@@ -84,6 +102,11 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
                                      managed_candidates=candidates)
             except Exception as error:
                 logger.warning("Temporary workspace cleanup failed: %s", redact(error))
+            try:
+                # Staged creator uploads no job used, and abandoned partial uploads.
+                prune_uploads(root / "assets/uploads", retention_days)
+            except Exception as error:
+                logger.warning("Staged upload cleanup failed: %s", redact(error))
             if retention_stop.wait(retention_interval_seconds):
                 break
 
@@ -323,6 +346,23 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         except ValueError as error:
             raise RequestValidationError([{"loc":("body","text"),"msg":str(error),"type":"value_error"}]) from None
 
+    @application.post("/api/scripts/draft")
+    def draft_creator_script(body: DraftScript, _context: AuthContext = Depends(require_csrf)):
+        """Draft a script for a topic so the creator can review and edit it before rendering."""
+        if fake:
+            return sample_draft(body.topic, body.duration)
+        base = options.settings()
+        settings = replace(base, target_duration=body.duration, language=body.language or base.language,
+                           effects_mode="off")
+        if not settings.deepseek_api_key:
+            raise HTTPException(409, "Script drafting needs DEEPSEEK_API_KEY. Write your own script instead.")
+        try:
+            script = compose_script(body.topic, settings)
+        except Exception as error:  # noqa: BLE001 - provider failures become one friendly action error
+            logger.warning("Script draft failed: %s", redact(error))
+            raise HTTPException(409, "The script could not be drafted. Try again or write your own script.") from None
+        return public_draft(script)
+
     @application.post("/api/uploads", status_code=201)
     async def upload_media(request: Request, kind: str = "", filename: str = "",
                            context: AuthContext = Depends(require_csrf)):
@@ -421,23 +461,26 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
             if (value := getattr(body, key)) is not None
         }
         topic = body.topic or body.script.title
-        job = store.create(topic, {"duration":body.duration, "format":body.format,
-            **media_options(body, creator_voice, creator_clips),
-            "effects_mode":effects_mode, "frame_fit":body.frame_fit or settings.frame_fit,
-            "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
-            "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
-            "stock_min_short_side":settings.stock_min_short_side,
-            "visual_generation_mode":body.visual_generation_mode or "off",
-            "resolution":body.resolution, "frame_rate":body.frame_rate,
-            "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
-            **caption_options,
-            "voice":voice,
-            "tts_provider":provider, "elevenlabs_model_id":model_id or settings.elevenlabs_model_id,
-            "language":language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},
-            workspace_id=context.workspace_id,
-            prepare=(lambda workspace: prepare_workspace(upload_store, context.workspace_id, body,
-                                                          creator_voice, creator_clips, workspace))
-                    if body.script is not None else None)
+        try:
+            job = store.create(topic, {"duration":body.duration, "format":body.format,
+                **media_options(body, creator_voice, creator_clips),
+                "effects_mode":effects_mode, "frame_fit":body.frame_fit or settings.frame_fit,
+                "stock_search_mode":stock_mode,"stock_search_model":settings.stock_search_model,
+                "stock_max_queries":settings.stock_max_queries,"stock_max_candidates":settings.stock_max_candidates,
+                "stock_min_short_side":settings.stock_min_short_side,
+                "visual_generation_mode":body.visual_generation_mode or "off",
+                "resolution":body.resolution, "frame_rate":body.frame_rate,
+                "voiceover_enabled":voiceover_enabled, "subtitles_enabled":subtitles_enabled,
+                **caption_options,
+                "voice":voice,
+                "tts_provider":provider, "elevenlabs_model_id":model_id or settings.elevenlabs_model_id,
+                "language":language, "bgm":selected_bgm, "bgm_attribution":music_info.get("attribution", ""), "bgm_title":music_info.get("title", ""), "demo_mode":fake},
+                workspace_id=context.workspace_id,
+                prepare=(lambda workspace: prepare_workspace(upload_store, context.workspace_id, body,
+                                                              creator_voice, creator_clips, workspace))
+                        if body.script is not None else None)
+        except UploadError as error:
+            raise RequestValidationError([{"type":"value_error","loc":error.loc,"msg":str(error)}]) from None
         for record in ([creator_voice] if creator_voice else []) + [pair[1] for pair in creator_clips]:
             upload_store.mark_used(context.workspace_id, record["id"], job.id)
         runner.enqueue(job)

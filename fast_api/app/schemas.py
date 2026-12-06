@@ -2,6 +2,7 @@
 import math
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pipeline.config import MAX_VIDEO_DURATION_SECONDS, MIN_VIDEO_DURATION_SECONDS
 
 MAX_TOPIC_LENGTH = 5000
 
@@ -42,7 +43,7 @@ class SceneClip(BaseModel):
 
 class CreateJob(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
-    duration: float = Field(default=15, ge=5, le=300)
+    duration: float = Field(default=15, ge=MIN_VIDEO_DURATION_SECONDS, le=MAX_VIDEO_DURATION_SECONDS)
     topic: str | None = Field(default=None, min_length=1, max_length=MAX_TOPIC_LENGTH)
     format: Literal["landscape", "vertical", "square", "portrait", "cinema"] = "landscape"
     resolution: Literal["720p", "1080p", "1440p"] = "720p"
@@ -97,6 +98,23 @@ class SplitScript(BaseModel):
     def not_blank(cls, value):
         if not value.strip():
             raise ValueError("Write or paste your script")
+        return value
+
+
+class DraftScript(BaseModel):
+    """A topic to draft a script for, so the creator can review it before the video is made."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+    duration: float = Field(default=15, ge=MIN_VIDEO_DURATION_SECONDS, le=MAX_VIDEO_DURATION_SECONDS)
+    topic: str = Field(min_length=1, max_length=MAX_TOPIC_LENGTH)
+    language: Literal["bn", "en"] | None = None
+
+    @field_validator("topic")
+    @classmethod
+    def topic_fits_duration(cls, value, info):
+        duration = info.data.get("duration", 15)
+        limit = topic_limit(duration)
+        if len(value) > limit:
+            raise ValueError(f"Keep the topic within {limit} characters for a {duration:g}-second video")
         return value
 
 

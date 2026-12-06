@@ -61,7 +61,12 @@ def test_mix_graph_and_relative_subtitle_paths(music):
     assert ("sidechaincompress" in graph) == bool(music)
     if music:
         assert "volume=0.15" in graph and "normalize=0" in graph and "asplit=2" in graph
-    assert args[args.index("-t")+1] == "62"
+    assert args[args.index("-t")+1] == "20"
+
+
+def test_mix_command_hard_caps_output_at_twenty_seconds():
+    args = render.mix_command("video.mp4", "voice.wav", None, "out.mp4", 24, Settings(language="en"))
+    assert args[args.index("-t") + 1] == "20"
     assert "libx264" in args and "aac" in args and "+faststart" in args
 
 
@@ -108,6 +113,8 @@ def test_render_assembly_and_missing_ffmpeg(monkeypatch, tmp_path):
     write_json(ws.script, script)
     write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [2])
+    ws.clip(1).touch()
+    ws.voiceover.touch()
     ws.subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n")
     monkeypatch.setattr(render, "ffmpeg_available", lambda: False)
     with pytest.raises(RuntimeError, match="FFmpeg must be installed"):
@@ -118,9 +125,29 @@ def test_render_assembly_and_missing_ffmpeg(monkeypatch, tmp_path):
     monkeypatch.setattr(render, "run_ffmpeg", run)
     output = render.render_video(script, Settings(), ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
     assert output.exists() and output.name.endswith("_my-video.mp4")
-    assert read_json(ws.render_fingerprint_path) == render.render_fingerprint(Settings())
+    initial_fingerprint = read_json(ws.render_fingerprint_path)
+    assert initial_fingerprint == render.workspace_fingerprint(Settings(), ws)
+    assert initial_fingerprint["timeline_sha256"]
     assert run.call_count == 3
     assert all(call.kwargs["cwd"] == ws.root for call in run.call_args_list)
+    assert ws.timeline.is_file()
+    reviewed = ws.path("clips/reviewed.mp4")
+    reviewed.write_bytes(b"reviewed clip")
+    original_timeline_hash = initial_fingerprint["timeline_sha256"]
+    manifest = read_json(ws.timeline)
+    reviewed_layer = manifest["scenes"][0]["layers"][0]
+    reviewed_layer["file"] = "clips/reviewed.mp4"
+    reviewed_layer["in"] = 0.25
+    reviewed_layer["out"] = 2.25
+    write_json(ws.timeline, manifest)
+    edited_timeline_hash = render.workspace_fingerprint(Settings(), ws)["timeline_sha256"]
+    assert edited_timeline_hash and edited_timeline_hash != original_timeline_hash
+    render.render_video(script, Settings(), ws, tmp_path / "out", tmp_path / "bgm", tmp_path / "fonts")
+    assert read_json(ws.timeline)["scenes"][0]["layers"][0]["file"] == "clips/reviewed.mp4"
+    assert run.call_count == 6
+    assert str(reviewed) in run.call_args_list[3].args[0]
+    command_graph = run.call_args_list[3].args[0][run.call_args_list[3].args[0].index("-filter_complex") + 1]
+    assert "trim=start=0.250000:duration=2.000000" in command_graph
 
 
 def test_render_without_voiceover_uses_scene_timing_without_speech_artifacts(monkeypatch, tmp_path):
@@ -129,6 +156,8 @@ def test_render_without_voiceover_uses_scene_timing_without_speech_artifacts(mon
     write_json(ws.script, script)
     write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [2, 3])
+    for index in range(1, 3):
+        ws.clip(index).touch()
     ws.voiceover.write_bytes(b"stale narration")
     ws.subtitles.write_text("stale captions", encoding="utf-8")
     monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
@@ -147,7 +176,8 @@ def test_render_without_voiceover_uses_scene_timing_without_speech_artifacts(mon
     assert output.exists()
     assert not ws.output_srt(tmp_path / "out").exists()
     assert len(calls) == 4
-    assert final_args[final_args.index("-t")+1] == "5"
+    assert read_json(ws.timeline)["audio"]["clip_bed"] is None
+    assert final_args[final_args.index("-t")+1] == "5.0"
     assert "-an" in final_args and "-c:a" not in final_args
     assert str(ws.voiceover) not in [str(arg) for arg in final_args]
     assert "subtitles=" not in final_args[final_args.index("-filter_complex")+1]
@@ -162,6 +192,8 @@ def test_failed_final_mix_does_not_record_render_fingerprint(monkeypatch, tmp_pa
     write_json(ws.script, script)
     write_json(ws.sources, [{"scene_index": i} for i in range(1, len(script["scenes"]) + 1)])
     write_json(ws.durations, [1, 1])
+    for index in range(1, 3):
+        ws.clip(index).touch()
     monkeypatch.setattr(render, "ffmpeg_available", lambda: True)
     calls = []
 
@@ -214,6 +246,8 @@ def test_render_plans_fill_and_framing_per_scene(monkeypatch, tmp_path):
         {"scene_index": 2, "provider": "pexels", "fill": {"provider": "pixabay"}},
         {"scene_index": 3, "provider": "unsplash"},
     ])
+    for index in range(1, 4):
+        ws.clip(index).touch()
     ws.path("clips/fill_02.mp4").touch()
     info = {"scene_01.mp4": (9, 1920, 1080), "scene_02.mp4": (3, 1920, 1080),
             "fill_02.mp4": (2, 1080, 1920), "scene_03.mp4": (2, 1080, 1920)}

@@ -125,3 +125,70 @@ test("job page credits creator clips and a recorded narration",()=>{
   expect(row).toHaveTextContent("Your clip");
   expect(row).toHaveTextContent("Provided by you");
 });
+
+test("an upload that finishes after the script was edited is discarded, not attached",async()=>{
+  vi.spyOn(client,"api").mockImplementation(async (path:string)=>path==="/scripts/split"?splitResult:base);
+  const removed=vi.spyOn(client,"deleteUpload").mockResolvedValue();
+  let finish!:(record:UploadRecord)=>void;
+  vi.spyOn(client,"uploadFile").mockImplementation(()=>new Promise<UploadRecord>(resolve=>{finish=resolve;}));
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  chooseOwnScript();
+  await screen.findByLabelText("Scene 1 visual keyword");
+  fireEvent.change(screen.getByLabelText("Add your clip for scene 1"),{target:{files:[new File([new Uint8Array([1])],"product.mp4")]}});
+  await screen.findByText(/Uploading clip for scene 1/);
+  expect(screen.getByLabelText("Add your clip for scene 1")).toBeDisabled();   // no second upload for the slot
+  expect(screen.getByRole("button",{name:"Create video"})).toBeDisabled();       // the job waits for uploads
+  fireEvent.change(screen.getByLabelText("Your script"),{target:{value:"First line. Second line."}});
+  fireEvent.click(screen.getByRole("button",{name:"Split into scenes"}));
+  await screen.findByLabelText("Scene 1 visual keyword");
+  await act(async()=>{finish(clipRecord);});
+  expect(screen.queryByText("product.mp4")).not.toBeInTheDocument();
+  expect(removed).toHaveBeenCalledWith(clipRecord.id);
+});
+
+test("an empty keyword is flagged and blocks the job",async()=>{
+  const request=vi.spyOn(client,"api").mockImplementation(async (path:string)=>path==="/scripts/split"?splitResult:base);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  chooseOwnScript();
+  const keyword=await screen.findByLabelText("Scene 2 visual keyword");
+  fireEvent.change(keyword,{target:{value:"   "}});
+  expect(keyword).toHaveAttribute("aria-invalid","true");
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  expect((await screen.findAllByText("Give scene 2 a visual keyword.")).length).toBeGreaterThanOrEqual(2);
+  expect(request.mock.calls.some(call=>call[0]==="/jobs")).toBe(false);
+});
+
+test("own-media errors from the server are shown, and a 404 on remove still removes",async()=>{
+  vi.spyOn(client,"api").mockImplementation(async (path:string)=>{
+    if(path==="/scripts/split")return splitResult;
+    throw new client.FieldErrors({scene_clips:"Choose one of your uploaded clips"});
+  });
+  vi.spyOn(client,"uploadFile").mockResolvedValue(clipRecord);
+  vi.spyOn(client,"deleteUpload").mockRejectedValue(new client.ActionError("Not found",404));
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  chooseOwnScript();
+  await screen.findByLabelText("Scene 1 visual keyword");
+  fireEvent.change(screen.getByLabelText("Add your clip for scene 1"),{target:{files:[new File([new Uint8Array([1])],"product.mp4")]}});
+  await screen.findByText("product.mp4");
+  fireEvent.click(screen.getByRole("button",{name:"Create video"}));
+  expect(await screen.findByText("Choose one of your uploaded clips")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Remove clip from scene 1"}));
+  await waitFor(()=>expect(screen.queryByText("product.mp4")).not.toBeInTheDocument());
+});
+
+test("with a recording, subtitles stay available when the voiceover switch is off",async()=>{
+  vi.spyOn(client,"api").mockImplementation(async (path:string)=>path==="/scripts/split"?splitResult:base);
+  vi.spyOn(client,"uploadFile").mockResolvedValue(voiceRecord);
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  chooseOwnScript();
+  fireEvent.change(await screen.findByLabelText("Use my voice recording"),{target:{files:[new File([new Uint8Array([1])],"voice.mp3")]}});
+  await screen.findByText("voice.mp3");
+  fireEvent.click(screen.getByRole("switch",{name:/^Voiceover/}));
+  expect(screen.getByRole("switch",{name:/^Subtitles/})).toBeEnabled();
+});
+
+test("the job page says the recording set the length",()=>{
+  render(<JobView job={{...base,options:{...base.options,custom_script:true,voice_recording:true}}} sources={[]} onAction={vi.fn()}/>);
+  expect(screen.getByText(/Length set by your recording/)).toBeInTheDocument();
+  expect(screen.queryByText(/second target/)).not.toBeInTheDocument();
+});

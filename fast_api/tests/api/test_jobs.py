@@ -220,6 +220,8 @@ def test_fifo_success_progress_and_original_flags(tmp_path, monkeypatch, databas
         a, b = store.get(first.id), store.get(second.id)
         assert a.attempts[0]["ended_at"] <= b.attempts[0]["started_at"]
         assert set(a.steps.values()) == {"done"} and a.output_file.endswith(".mp4")
+        credits = store.workspace(a.id).output_path(store.root / "output").with_suffix(".credits.txt")
+        assert credits.is_file() and "Local test pattern" in credits.read_text(encoding="utf-8")
         command = runner.command_for(a)
         assert "--no-bgm" in command and command[command.index("--format") + 1] == "vertical"
         assert "--voiceover" in command and "--no-voiceover" not in command

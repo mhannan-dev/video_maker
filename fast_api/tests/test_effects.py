@@ -77,7 +77,7 @@ def test_cutaway_credit_drops_private_fields_and_rejects_signed_urls():
 
 def test_cutaways_are_bounded_distinct_and_optional(monkeypatch,tmp_path):
     workspace=Workspace.create(tmp_path,"effects")
-    scenes=[{"narration":"Ocean", "visual_keyword":"ocean", "cutaway_keyword":"waves"}]*10
+    scenes=[{"narration":"Ocean", "visual_keyword":"ocean", "cutaway_keyword":"waves"}]*5
     records=[{} for _ in scenes]
     clip=broll.Clip("pexels","2",credit()["page_url"],"Creator","waves","https://private.test/2",1280,720)
     search=Mock(side_effect=lambda *args:[clip,replace(clip,video_id=str(search.call_count+2),page_url=f"https://www.pexels.com/video/{search.call_count+2}/")])
@@ -85,10 +85,10 @@ def test_cutaways_are_bounded_distinct_and_optional(monkeypatch,tmp_path):
     monkeypatch.setattr(broll,"download",lambda url,path:path.write_bytes(b"video"))
     monkeypatch.setattr("pipeline.effects.probe",lambda path:{"streams":[{"codec_type":"video","width":1280,"height":720}]})
     used={("pexels","2")}
-    source_cutaways({"scenes":scenes},Settings(effects_mode="subtle",target_duration=60),workspace,records,used)
-    assert search.call_count==4
-    assert [i for i,item in enumerate(records,1) if "cutaway" in item]==[1,3,5,7]
-    assert len({item["cutaway"]["video_id"] for item in records if "cutaway" in item})==4
+    source_cutaways({"scenes":scenes},Settings(effects_mode="subtle",target_duration=20),workspace,records,used)
+    assert search.call_count==3
+    assert [i for i,item in enumerate(records,1) if "cutaway" in item]==[1,3,5]
+    assert len({item["cutaway"]["video_id"] for item in records if "cutaway" in item})==3
     assert all("download_url" not in item.get("cutaway",{}) for item in records)
     search.side_effect=ConnectionError("provider offline")
     records=[{} for _ in scenes]
@@ -106,6 +106,31 @@ def test_failed_cutaway_download_keeps_main(monkeypatch,tmp_path):
     source_cutaways({"scenes":[{"visual_keyword":"ocean"}]},Settings(effects_mode="subtle"),workspace,records,set())
     assert records==[{}] and workspace.clip(1).read_bytes()==b"main"
     assert not cutaway_path(workspace,1).exists()
+
+
+def test_cutaway_uses_local_library_before_online_search(monkeypatch,tmp_path):
+    from pipeline import local_library
+    workspace=Workspace.create(tmp_path,"local-cutaway")
+    main=broll.Clip("pexels","main",credit()["page_url"],"Creator","ocean","https://example.com/main",1280,720)
+    candidate=broll.Clip("local","local-cut","","Creator","waves",
+        "C:/library/cutaway.mp4",1280,720,license_name="Unknown licence",
+        license_id="unknown",attribution="check")
+    candidate.library_file="free-stock-video/waves.mp4"
+    monkeypatch.setattr(local_library,"search_local",lambda *_:[candidate])
+    online=Mock(side_effect=AssertionError("online cutaway search should not run"))
+    monkeypatch.setattr(broll,"stock_providers",lambda _settings:(("key",online),("key",online)))
+    monkeypatch.setattr(broll,"fetch_visual",lambda _clip,target:target.write_bytes(b"local cutaway"))
+    monkeypatch.setattr("pipeline.effects.probe",lambda _path:{"streams":[{"codec_type":"video",
+        "width":1280,"height":720}]})
+    records=[{"kind":"video"}]
+
+    source_cutaways({"scenes":[{"visual_keyword":"ocean","cutaway_keyword":"waves"}]},
+        Settings(effects_mode="subtle",target_duration=10),workspace,records,{("pexels","main")})
+
+    assert records[0]["cutaway"]["video_id"]=="local-cut"
+    assert records[0]["cutaway"]["library_file"]=="free-stock-video/waves.mp4"
+    assert cutaway_path(workspace,1).read_bytes()==b"local cutaway"
+    online.assert_not_called()
 
 
 def test_effects_resume_requires_matching_inputs_and_recorded_media(tmp_path):
@@ -165,3 +190,26 @@ def test_scene_command_never_loops_and_applies_fill_before_effects():
     assert graph.index("concat=n=2")<graph.index("tpad=")<graph.index("zoompan=")<graph.index("overlay=eof")
     assert graph.index("overlay=eof")<graph.index("ass=render/key_01.ass")<graph.index("fade=t=in")
     assert "[2:v]trim=duration=" in graph and "boxblur" in graph
+
+def test_cutaway_can_use_a_coverr_candidate(monkeypatch, tmp_path):
+    from pipeline import broll, effects, local_library
+    from pipeline.config import Settings
+    from pipeline.workspace import Workspace
+    candidate = broll.Clip("coverr", "coverr-cut", "", "Creator", "city night",
+        "https://cdn.coverr.co/cut.mp4?token=signed", 1280, 720, duration=4,
+        license_name="Coverr License", license_id="coverr-license",
+        attribution="required", license_url="https://coverr.co/license")
+    monkeypatch.setattr(local_library, "search_local", lambda *_: [])
+    monkeypatch.setattr(broll, "search_pexels", lambda *_: [])
+    monkeypatch.setattr(broll, "search_pixabay", lambda *_: [])
+    monkeypatch.setattr(broll, "search_coverr", lambda *_: [candidate])
+    monkeypatch.setattr(broll, "fetch_visual", lambda _clip, target: target.write_bytes(b"cutaway"))
+    monkeypatch.setattr(effects, "probe", lambda _path: {"streams": [
+        {"codec_type": "video", "width": 1280, "height": 720}]})
+    workspace = Workspace.create(tmp_path, "coverr-cutaway")
+    script = {"scenes": [{"visual_keyword": "city night"}, {"visual_keyword": "skyline"}]}
+    records = [{"provider": "pexels"}, {"provider": "pexels"}]
+    effects.source_cutaways(script, Settings(effects_mode="subtle", target_duration=20,
+        voiceover_enabled=False, coverr_api_key="c"), workspace, records, set())
+    assert records[0]["cutaway"]["provider"] == "coverr"
+    assert records[0]["cutaway"]["license_id"] == "coverr-license"

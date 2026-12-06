@@ -33,26 +33,27 @@ def test_valid_script():
 
 def test_success_and_atomic_save(tmp_path):
     ws = Workspace.create(tmp_path, "volcano")
-    client = client_for(json.dumps(script(220, scenes=18)))
-    result = generate_script("volcano", Settings(deepseek_api_key="fake", target_duration=120, language="Bangla"), ws, client)
+    client = client_for(json.dumps(script(37, scenes=3)))
+    result = generate_script("volcano", Settings(deepseek_api_key="fake", target_duration=20, language="Bangla"), ws, client)
     assert read_json(ws.script) == result
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["response_format"] == {"type": "json_object"}
-    assert "220 words" in kwargs["messages"][0]["content"]
+    assert "37 words" in kwargs["messages"][0]["content"]
     assert "standard Bangladeshi Bangla" in kwargs["messages"][0]["content"]
     assert "110 spoken words per minute" in kwargs["messages"][0]["content"]
     assert not list(ws.root.glob("*.tmp*"))
 
 
 def test_retry_then_success(tmp_path):
-    client = client_for("bad json", json.dumps(script()))
+    expected = script(38, scenes=2)
+    client = client_for("bad json", json.dumps(expected))
     ws = Workspace.create(tmp_path, "x")
-    assert generate_script("x", Settings(deepseek_api_key="fake", language="en"), ws, client) == script()
+    assert generate_script("x", Settings(deepseek_api_key="fake", language="en"), ws, client) == expected
     assert client.chat.completions.create.call_count == 2
 
 
 @pytest.mark.parametrize("bad,expected", [(json.dumps({"title":"x"}), "scenes"),
-    (json.dumps(script(10)), "words"), ("oops", "JSON")])
+    (json.dumps(script(10, scenes=2)), "words"), ("oops", "JSON")])
 def test_all_attempts_fail(tmp_path, bad, expected):
     client = client_for(bad, bad, bad)
     ws = Workspace.create(tmp_path, "x")
@@ -97,13 +98,13 @@ def test_prompt_requests_editorial_storytelling_and_scene_specific_visuals(tmp_p
 
 @pytest.mark.parametrize(
     "language,expected_words,expected_rate,phrase",
-    [("bn", 110, "110 spoken words per minute", "standard Bangladeshi Bangla"),
-     ("en", 150, "150 spoken words per minute", "Write narration in English")],
+    [("bn", 37, "110 spoken words per minute", "standard Bangladeshi Bangla"),
+     ("en", 50, "150 spoken words per minute", "Write narration in English")],
 )
 def test_language_specific_word_targets_and_prompt_rules(
     tmp_path, language, expected_words, expected_rate, phrase
 ):
-    duration = 60
+    duration = 20
     low, _ = scene_count_range(duration)
     client = client_for(json.dumps(script(expected_words, scenes=low)))
     generate_script(

@@ -286,3 +286,37 @@ def test_missing_uploads_folder_is_harmless(tmp_path):
 def test_prune_uploads_rejects_invalid_days(tmp_path):
     with pytest.raises(ValueError, match="TEMP_RETENTION_DAYS"):
         prune_uploads(tmp_path / "assets" / "uploads", -1)
+
+
+def test_a_symlinked_upload_file_is_never_followed(tmp_path):
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    folder, target, _ = _staged_upload(uploads, "w1", "b" * 32, 1, now=now)   # recent: must survive
+    _staged_upload(uploads, "w1", "a" * 32, 25, now=now)
+    link = folder / ("a" * 32 + ".mp4")
+    link.unlink()
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    prune_uploads(uploads, 20, now=now)
+    assert target.exists()
+
+
+def test_an_upload_claimed_by_a_job_during_pruning_is_kept(tmp_path, monkeypatch):
+    import pipeline.retention as retention
+    now = datetime.now(timezone.utc)
+    uploads = tmp_path / "assets" / "uploads"
+    _, media, record = _staged_upload(uploads, "w1", "a" * 32, 25, now=now)
+    original = retention.read_json
+    reads = []
+
+    def read_json(path):
+        data = original(path)
+        reads.append(path)
+        if len(reads) > 1:   # a job marked it used between the first and second read
+            data = dict(data, used_by_job="job-1")
+        return data
+    monkeypatch.setattr(retention, "read_json", read_json)
+    prune_uploads(uploads, 20, now=now)
+    assert media.exists() and record.exists()

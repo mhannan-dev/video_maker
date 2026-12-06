@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from pipeline import custom_media
 from app import uploads
 from app.uploads import UploadError, UploadStore, public
 
@@ -28,7 +29,7 @@ def receive(store, kind, filename, *parts, workspace=WS):
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(uploads, "probe", lambda path: metadata())
+    monkeypatch.setattr(custom_media, "probe", lambda path: metadata())
     return UploadStore(tmp_path)
 
 
@@ -50,7 +51,7 @@ def test_valid_clip_is_recorded_without_server_paths(store):
 
 
 def test_valid_voice_upload(store, monkeypatch):
-    monkeypatch.setattr(uploads, "probe", lambda path: metadata(video=False))
+    monkeypatch.setattr(custom_media, "probe", lambda path: metadata(video=False))
     record = receive(store, "voice", "take-1.m4a", b"voice")
     assert record["kind"] == "voice" and record["width"] is None and record["has_audio"]
 
@@ -63,7 +64,7 @@ def test_valid_voice_upload(store, monkeypatch):
     ("clip", "a.mp4", metadata(duration=None), "length could not be read"),
 ])
 def test_unusable_media_is_rejected_and_not_kept(store, monkeypatch, kind, name, probed, message):
-    monkeypatch.setattr(uploads, "probe", lambda path: probed)
+    monkeypatch.setattr(custom_media, "probe", lambda path: probed)
     with pytest.raises(UploadError, match=message) as error:
         receive(store, kind, name, b"x")
     assert error.value.status == 422 and error.value.loc == ("body", "file")
@@ -73,7 +74,7 @@ def test_unusable_media_is_rejected_and_not_kept(store, monkeypatch, kind, name,
 def test_unreadable_media_is_rejected(store, monkeypatch):
     def broken(path):
         raise RuntimeError("ffprobe failed on C:/secret/path")
-    monkeypatch.setattr(uploads, "probe", broken)
+    monkeypatch.setattr(custom_media, "probe", broken)
     with pytest.raises(UploadError, match="could not be read as media"):
         receive(store, "clip", "a.mp4", b"x")
     assert files(store) == []
@@ -145,3 +146,13 @@ def test_real_ffmpeg_clip_and_voice_are_probed(tmp_path):
     assert sound["width"] is None and 0.5 < sound["duration"] < 1.5
     with pytest.raises(UploadError, match="no video picture"):
         receive(store, "clip", "voice.mp4", voice.read_bytes())
+
+
+def test_an_upload_pruned_before_the_job_copies_it_is_a_field_error(store, tmp_path):
+    record = receive(store, "clip", "clip.mp4", b"clip")
+    store.path(WS, record).unlink()   # retention removed it after the request was checked
+    workspace = tmp_path / "job"
+    workspace.mkdir()
+    with pytest.raises(UploadError, match="expired") as caught:
+        store.copy_into(WS, record, workspace)
+    assert caught.value.status == 422 and caught.value.loc == ("body", "scene_clips")

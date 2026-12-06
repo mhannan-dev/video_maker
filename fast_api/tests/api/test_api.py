@@ -38,7 +38,7 @@ def wait_job(client, identifier, status):
     raise AssertionError(f"Job did not become {status}: {result}")
 
 
-@pytest.mark.parametrize("field,value", [("topic"," "),("topic","x"*5001),("duration",1000),
+@pytest.mark.parametrize("field,value", [("topic"," "),("topic","x"*5001),("duration",1000),("duration",20.1),
     ("duration",4),("format","wide"),("resolution","4k"),("bgm","../secret.mp3"),
     ("bgm","C:\\secret.mp3"),("bgm","missing.mp3"),("voiceover_enabled","false"),
     ("voiceover_enabled",0),("language","fr")])
@@ -69,13 +69,13 @@ def test_topic_limit_scales_with_duration(client, character):
 
 
 @pytest.mark.parametrize("character", ["x", "ক", "😀"])
-def test_topic_keeps_5000_cap_at_long_duration(client, character):
-    topic = character * 5000
-    accepted = client.post("/api/jobs", json={"topic": topic, "duration": 300, "bgm": "none"})
+def test_topic_limit_at_maximum_video_duration(client, character):
+    topic = character * 800
+    accepted = client.post("/api/jobs", json={"topic": topic, "duration": 20, "bgm": "none"})
     assert accepted.status_code == 201, accepted.text
     assert accepted.json()["topic"] == topic
 
-    rejected = client.post("/api/jobs", json={"topic": character * 5001, "duration": 300, "bgm": "none"})
+    rejected = client.post("/api/jobs", json={"topic": character * 801, "duration": 20, "bgm": "none"})
     assert rejected.status_code == 422
     assert any(error["loc"] == ["body", "topic"] for error in rejected.json()["detail"])
     assert len(client.get("/api/jobs").json()) == 1
@@ -357,6 +357,14 @@ def test_create_job_for_every_canvas(client, video_format):
     assert response.json()["options"]["format"] == video_format
 
 
+@pytest.mark.parametrize("duration", [5, 20])
+def test_create_job_accepts_duration_boundaries(client, duration):
+    client.app.state.runner.enqueue = lambda job: None
+    response = client.post("/api/jobs", json={"topic": "Short video", "duration": duration, "bgm": "none"})
+    assert response.status_code == 201, response.text
+    assert response.json()["options"]["duration"] == duration
+
+
 def test_options_fallback_cache_and_status(client):
     a, b = client.get("/api/options").json(), client.get("/api/options").json()
     assert a == b
@@ -367,7 +375,8 @@ def test_options_fallback_cache_and_status(client):
         "bn":"bn-BD-NabanitaNeural", "en":"en-US-AriaNeural",
     }
     assert "voices" not in a  # only the normalized provider catalog is public
-    assert a["duration_presets"] == [10,15,20,30,60]
+    assert a["duration_presets"] == [10,15,20]
+    assert a["defaults"]["duration"] == 15
     assert a["defaults"]["voiceover_enabled"] is True
     assert {item["id"] for item in a["tts_fallbacks"]} == {"coqui", "piper"}
     assert all(isinstance(item["ready"], bool) and item["hint"] for item in a["tts_fallbacks"])

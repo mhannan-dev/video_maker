@@ -41,6 +41,7 @@
               "cutaway":{"file":"clips/cutaway_01.mp4","start":3.05,"duration":1.6}|null,
               "key_text":"render/key_01.ass"|null}}],
  "audio":{"voiceover":"audio/voiceover.wav"|null,
+          "clip_bed":{"file":"audio/clip_bed.wav","volume":0.35}|null,
           "music":{"track":"file name in assets/bgm","volume":0.12,"ducking":true}|null},
  "captions":{"file":"render/subs.srt"|"render/subs.ass","style":"outline|box|highlight","burn":true}|null}
 ```
@@ -79,7 +80,7 @@ A manual edit changes only the manifest body, not `inputs`, so the edit is kept.
 
 Builder and renderer:
 - **Building.** The builder computes the fill plan, framing, effects choices and captions exactly as the current code does, but writes them into the manifest instead of FFmpeg arguments.
-- **Rendering.** The scene command takes a manifest scene. Its FFmpeg graph is the one from `add-render-quality-checks`: segments are trimmed with `trim`, slowed with `setpts`, framed, joined with `concat`, padded with `tpad`, then get cutaway, key text and fades. The mix takes `audio` and `captions` from the manifest.
+- **Rendering.** The scene command takes a manifest scene. Its FFmpeg graph is the one from `add-render-quality-checks`: segments are trimmed with `trim`, slowed with `setpts`, framed, joined with `concat`, padded with `tpad`, then get cutaway, key text and fades. The mix takes voiceover, creator clip sound, music and captions from the manifest; clip-sound volume is stored with the clip-bed entry.
 
 There is one renderer for the plain and effects modes:
 - plain mode = `motion: "none"`, no cutaway, no key text, no fades.

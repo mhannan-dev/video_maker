@@ -292,11 +292,11 @@ Or call the CLI directly from the repository root:
 
 ```powershell
 python fast_api/main.py "how volcanoes form"
-python fast_api/main.py "black holes" --format vertical --duration 45
+python fast_api/main.py "black holes" --format vertical --duration 15
 python fast_api/main.py "ocean currents" --format cinema --resolution 1080p
 python fast_api/main.py "ocean currents" --voice en-GB-RyanNeural --language English --bgm assets/bgm/music.wav
 python fast_api/main.py --resume "assets/temp/20261201-153000_how-volcanoes-form"
-python fast_api/main.py --resume "assets/temp/20261201-153000_black-holes" --format vertical --duration 45
+python fast_api/main.py --resume "assets/temp/20261201-153000_black-holes" --format vertical --duration 15
 python fast_api/main.py "how volcanoes form" --cleanup
 python fast_api/main.py "how volcanoes form" --no-bgm
 python fast_api/main.py "how volcanoes form" --tts-provider elevenlabs
@@ -324,17 +324,17 @@ scene is conformed to that rate by dropping or duplicating frames (no motion
 interpolation). Use 25 for PAL broadcast. 60 fps roughly doubles render time and
 file size, and stock footage shot at 24–30 fps does not look smoother at 60.
 Use `--no-bgm` to disable music, including a configured `BGM_FILE`; it cannot be combined with `--bgm`.
-Narration targets 60 seconds at approximately 150 words/minute. The actual video
-duration follows measured synthesized speech plus a 0.25-second pause per scene;
-`--duration` is a writing target, not a hard output trim.
+Generated videos are limited to **5–20 seconds**. The new-video form offers 10,
+15 and 20-second targets (15 seconds by default); the final render is hard-capped
+at 20 seconds, including legacy workspaces with longer audio or scene plans.
 
 The number of scenes scales with the duration so each clip carries roughly 5–8
 seconds of narration (1 scene under 8 seconds, otherwise at least 2). A script
 with a scene count outside the range is rejected and regenerated:
 
-| `--duration` | 5 | 10 | 15 | 20 | 30 | 60 | 120 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Scenes | 1 | 2 | 2–3 | 2–4 | 3–6 | 7–12 | 15–24 |
+| `--duration` | 5 | 10 | 15 | 20 |
+| --- | --- | --- | --- | --- |
+| Scenes | 1 | 2 | 2–3 | 2–4 |
 
 The per-scene limits are `MIN_SECONDS_PER_SCENE` and `MAX_SECONDS_PER_SCENE` in
 `fast_api/pipeline/script_gen.py`.

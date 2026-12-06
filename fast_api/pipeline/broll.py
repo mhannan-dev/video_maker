@@ -1,13 +1,18 @@
 """Stock provider clients, fallback search, and provenance records."""
 from dataclasses import asdict, dataclass
+import html
 import logging
-from urllib.parse import urlparse, unquote, urlencode, urlunparse, parse_qsl
+import re
+import shutil
+from urllib.parse import urlparse, unquote, urlencode, urlunparse, parse_qsl, quote
 import re
 from pathlib import Path
 
 import requests
 
+from . import dedupe as dedupe_module
 from .config import redact
+from .coverr import CoverrClient, CoverrError, LICENSE_URL as COVERR_LICENSE, MAX_BYTES as COVERR_MAX_DOWNLOAD_BYTES
 from .workspace import atomic_output, write_json
 from .media import probe, run_ffmpeg
 
@@ -15,10 +20,30 @@ logger = logging.getLogger(__name__)
 TIMEOUT = (10, 60)
 UNSPLASH_SEARCH = "https://api.unsplash.com/search/photos"
 UNSPLASH_LICENSE = "https://unsplash.com/license"
+COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+COMMONS_LICENSE = "https://commons.wikimedia.org/wiki/Commons:Licensing"
+ARCHIVE_SEARCH = "https://archive.org/advancedsearch.php"
+ARCHIVE_METADATA = "https://archive.org/metadata/"
+OPEN_MEDIA_USER_AGENT = "VideoMaker/1.0 (stock media search; contact: support@videomaker.local)"
 LICENSE_URLS = {
     "pexels": "https://www.pexels.com/license/",
     "pixabay": "https://pixabay.com/service/license-summary/",
+    "coverr": COVERR_LICENSE,
     "unsplash": UNSPLASH_LICENSE,
+    "wikimedia": COMMONS_LICENSE,
+    "archive": "https://archive.org/about/terms.php",
+}
+LICENSE_ALLOWLIST = {
+    "public-domain": ("Public Domain", "https://creativecommons.org/publicdomain/mark/1.0/", "requested"),
+    "cc0-1.0": ("CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/", "requested"),
+    "cc-by-2.0": ("CC BY 2.0", "https://creativecommons.org/licenses/by/2.0/", "required"),
+    "cc-by-2.5": ("CC BY 2.5", "https://creativecommons.org/licenses/by/2.5/", "required"),
+    "cc-by-3.0": ("CC BY 3.0", "https://creativecommons.org/licenses/by/3.0/", "required"),
+    "cc-by-4.0": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/", "required"),
+    "cc-by-sa-2.0": ("CC BY-SA 2.0", "https://creativecommons.org/licenses/by-sa/2.0/", "required"),
+    "cc-by-sa-2.5": ("CC BY-SA 2.5", "https://creativecommons.org/licenses/by-sa/2.5/", "required"),
+    "cc-by-sa-3.0": ("CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0/", "required"),
+    "cc-by-sa-4.0": ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/", "required"),
 }
 
 
@@ -40,6 +65,13 @@ class Visual:
     kind: str = "video"
     model: str = ""
     generation_mode: str = ""
+    license_name: str = ""
+    license_id: str = ""
+    attribution: str = ""
+    license_url: str = ""
+    library_file: str = ""
+    signature: dict | None = None
+    repeated: bool = False
 
 
 # Existing stock-search and effect helpers import Clip. Keep the alias while the
@@ -70,6 +102,39 @@ def _rank(clips, resolution):
         return (abs(ratio - target), not adequate,
                 clip.width * clip.height if adequate else -(clip.width * clip.height))
     return sorted(clips, key=key)
+
+
+def safe_error_text(error):
+    """Redact secrets and query strings from a provider error before logging it."""
+    text = redact(str(error))
+    text = re.sub(r"https?://[^\s'\"<>]+",
+                  lambda match: match.group(0).split("?", 1)[0].split("#", 1)[0], text)
+    text = re.sub(r"[?&](?:token|api_key|key)=[^&\s]+", "", text)
+    return text[:500]
+
+
+def search_coverr(keyword, key, settings):
+    """Search Coverr's free videos, returning no results when unavailable."""
+    if not key or not str(key).strip():
+        return []
+    orientation = settings.stock_orientation
+    if orientation not in {"portrait", "landscape"}:
+        orientation = "any"
+    try:
+        videos = CoverrClient(key).search_videos(keyword, orientation, 10,
+                                                 settings.stock_min_short_side)
+    except CoverrError:
+        logger.warning("Coverr search unavailable; continuing with other providers")
+        return []
+    clips = []
+    for video in videos:
+        description = " ".join(part for part in
+                               (video.title, video.description, video.tags) if part)[:2000]
+        clips.append(Visual("coverr", video.id, "", video.creator, keyword,
+            video.download_url, video.width, video.height, description, 0, video.duration,
+            license_name="Coverr License", license_id="coverr-license",
+            attribution="required", license_url=COVERR_LICENSE))
+    return _rank(clips, settings.resolution)
 
 
 def search_pexels(keyword, key, settings):
@@ -189,6 +254,201 @@ def search_unsplash(keyword, key, settings):
     return _rank(clips, settings.resolution)
 
 
+def _clean_metadata(value):
+    """Strip API-provided HTML from attribution/license strings."""
+    return html.unescape(re.sub(r"<[^>]*>", " ", str(value or ""))).strip()[:500]
+
+
+def _commons_field(metadata, name):
+    value = metadata.get(name, "") if isinstance(metadata, dict) else ""
+    return _clean_metadata(value.get("value", "") if isinstance(value, dict) else value)
+
+
+def normalize_open_license(name, url=""):
+    """Return a conservative allowlisted license record; unknown terms never pass."""
+    raw_name = re.sub(r"\s+", " ", str(name or "").strip().casefold())
+    raw_url = str(url or "").strip().casefold().split("?", 1)[0].rstrip("/")
+    text = (raw_name + " " + raw_url).replace(" ", "")
+    if any(term in text for term in ("-nc", "/nc", "noncommercial", "-nd", "/nd", "noderivatives")):
+        return None
+    if raw_url.endswith("creativecommons.org/publicdomain/zero/1.0") or re.fullmatch(r"cc0(?:\s+1\.0)?", raw_name):
+        return "cc0-1.0"
+    if (raw_url.endswith("creativecommons.org/publicdomain/mark/1.0")
+            or raw_name in {"public domain", "public-domain", "public domain mark"}):
+        return "public-domain"
+    license_url_match = re.search(
+        r"creativecommons\.org/licenses/(by(?:-sa)?)/(2\.0|2\.5|3\.0|4\.0)$", raw_url)
+    label_match = re.fullmatch(r"(?:creative commons )?cc?\s*(by(?:-sa)?)\s*(2\.0|2\.5|3\.0|4\.0)", raw_name)
+    match = license_url_match or label_match
+    if match:
+        suffix = "-sa" if "sa" in match.group(1) else ""
+        return f"cc-by{suffix}-{match.group(2)}"
+    return None
+
+
+def _open_license_fields(name, url):
+    license_id = normalize_open_license(name, url)
+    if not license_id:
+        return None
+    canonical_name, canonical_url, attribution = LICENSE_ALLOWLIST[license_id]
+    supplied_name = _clean_metadata(name)
+    if supplied_name.startswith(("https://", "http://")):
+        supplied_name = ""
+    parsed_url = urlparse(str(url or ""))
+    trusted_license_url = (parsed_url.scheme == "https"
+        and parsed_url.hostname in {"creativecommons.org", "www.creativecommons.org"}
+        and ("/licenses/" in parsed_url.path or "/publicdomain/" in parsed_url.path))
+    return license_id, supplied_name or canonical_name, str(url if trusted_license_url else canonical_url), attribution
+
+
+def _open_visual(provider, identifier, page, author, keyword, url, width, height, description,
+                 license_name, license_url, kind):
+    license_fields = _open_license_fields(license_name, license_url)
+    if (not license_fields or not isinstance(url, str) or not url.startswith("https://")
+            or not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0
+            or min(width, height) < 90 or not page.startswith("https://")):
+        return None
+    license_id, clean_name, clean_url, attribution = license_fields
+    clean_author = _clean_metadata(author)
+    if attribution == "required" and not clean_author:
+        return None
+    return Visual(provider, str(identifier), page, clean_author, keyword, url, width, height,
+                  _clean_metadata(description), kind=kind, license_name=clean_name,
+                  license_id=license_id, attribution=attribution, license_url=clean_url)
+
+
+def search_commons(keyword, key, settings, kind="video"):
+    """Search Commons' documented MediaWiki API. `key` is unused for public APIs."""
+    query = f"{keyword} filetype:video" if kind == "video" else keyword
+    params = {"action": "query", "generator": "search", "gsrsearch": query,
+              "gsrnamespace": 6, "gsrlimit": 10, "prop": "imageinfo",
+              "iiprop": "url|size|mime|extmetadata", "format": "json", "formatversion": 2}
+    response = requests.get(COMMONS_API, params=params,
+        headers={"User-Agent": OPEN_MEDIA_USER_AGENT}, timeout=TIMEOUT)
+    response.raise_for_status()
+    payload = response.json()
+    query_data = payload.get("query", {}) if isinstance(payload, dict) else {}
+    pages = query_data.get("pages", []) if isinstance(query_data, dict) else []
+    if not isinstance(pages, list):
+        return []
+    results = []
+    allowed_mime = {"video/webm", "video/mp4", "video/ogg"} if kind == "video" else {
+        "image/jpeg", "image/png", "image/webp"}
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        info_list = page.get("imageinfo") or []
+        info = info_list[0] if isinstance(info_list, list) and info_list else {}
+        if not isinstance(info, dict):
+            continue
+        mime = str(info.get("mime", "")).lower()
+        if mime not in allowed_mime:
+            continue
+        meta = info.get("extmetadata") or {}
+        license_name = _commons_field(meta, "LicenseShortName")
+        license_url = _commons_field(meta, "LicenseUrl")
+        creator = _commons_field(meta, "Artist")
+        description = _commons_field(meta, "ObjectName") or _clean_metadata(page.get("title", ""))
+        title = page.get("title", "")
+        file_name = title.removeprefix("File:")
+        item = _open_visual("wikimedia", page.get("pageid", ""),
+            "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"), safe=":"),
+            creator, keyword, info.get("thumburl") or info.get("url"),
+            info.get("thumbwidth") or info.get("width"), info.get("thumbheight") or info.get("height"),
+            description or file_name, license_name, license_url,
+            "video" if kind == "video" else "photo")
+        if item:
+            results.append(item)
+    return _rank([item for item in results if min(item.width, item.height) >= settings.stock_min_short_side],
+                 settings.resolution)
+
+
+def _archive_query(keyword, kind):
+    # Escape Lucene metacharacters so user queries remain plain search text.
+    escaped = "".join("\\" + char if char in '+-!(){}[]^"~*?:\\/' else char
+                       for char in keyword.strip())[:120]
+    media = "movies" if kind == "video" else "image"
+    return f'mediatype:{media} AND (title:"{escaped}" OR description:"{escaped}")'
+
+
+def search_archive(keyword, key, settings, kind="video"):
+    """Search Archive identifiers, then fetch metadata only for a small candidate page."""
+    response = requests.get(ARCHIVE_SEARCH, params={"q": _archive_query(keyword, kind),
+        "fl[]": ["identifier", "title", "description", "creator", "licenseurl", "rights", "width", "height"],
+        "rows": 10, "page": 1, "output": "json"},
+        headers={"User-Agent": OPEN_MEDIA_USER_AGENT}, timeout=TIMEOUT)
+    response.raise_for_status()
+    payload = response.json()
+    response_data = payload.get("response", {}) if isinstance(payload, dict) else {}
+    docs = response_data.get("docs", []) if isinstance(response_data, dict) else []
+    if not isinstance(docs, list):
+        return []
+    extensions = {".mp4", ".webm", ".ogv", ".ogg", ".mov", ".mkv"} if kind == "video" else {
+        ".jpg", ".jpeg", ".png", ".webp"}
+    results = []
+    for doc in docs[:10]:
+        if not isinstance(doc, dict):
+            continue
+        identifier = str(doc.get("identifier", ""))
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", identifier):
+            continue
+        try:
+            metadata_response = requests.get(ARCHIVE_METADATA + quote(identifier, safe=""),
+                headers={"User-Agent": OPEN_MEDIA_USER_AGENT}, timeout=TIMEOUT)
+            metadata_response.raise_for_status()
+            record = metadata_response.json()
+        except (requests.RequestException, ValueError, TypeError):
+            logger.warning("Internet Archive item metadata unavailable; skipping item")
+            continue
+        if not isinstance(record, dict):
+            continue
+        meta = record.get("metadata") or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        license_name = meta.get("licenseurl") or meta.get("rights") or doc.get("rights") or ""
+        license_url = meta.get("licenseurl") or ""
+        if not license_url and str(license_name).startswith("https://"):
+            license_url = license_name
+        creator = meta.get("creator") or meta.get("contributor") or doc.get("creator") or ""
+        item_title = meta.get("title") or doc.get("title") or identifier
+        page = "https://archive.org/details/" + quote(identifier, safe="")
+        files = record.get("files", [])
+        for entry in files if isinstance(files, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            filename = str(entry.get("name", ""))
+            suffix = Path(filename).suffix.lower()
+            if suffix not in extensions or entry.get("source") not in (None, "original"):
+                continue
+            width = _positive_int(entry.get("width") or meta.get("width"))
+            height = _positive_int(entry.get("height") or meta.get("height"))
+            media_url = "https://archive.org/download/" + quote(identifier, safe="") + "/" + quote(filename, safe="")
+            visual = _open_visual("archive", identifier, page, creator, keyword, media_url,
+                width, height, item_title, license_name, license_url,
+                "video" if kind == "video" else "photo")
+            if visual:
+                results.append(visual)
+                break
+    return _rank([item for item in results if min(item.width, item.height) >= settings.stock_min_short_side],
+                 settings.resolution)
+
+
+def _positive_int(value):
+    try:
+        value = int(value)
+        return value if value > 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def search_commons_photos(keyword, key, settings):
+    return search_commons(keyword, key, settings, "photo")
+
+
+def search_archive_photos(keyword, key, settings):
+    return search_archive(keyword, key, settings, "photo")
+
+
 def trigger_unsplash_download(clip, key):
     if not clip.download_location:
         return
@@ -208,7 +468,7 @@ def photo_clip(source, destination, settings):
         run_ffmpeg([*command, str(temporary)], cwd=Path(source).parent)
 
 
-def download(url, path, expected_type=None):
+def download(url, path, expected_type=None, max_bytes=None):
     for attempt in range(2):
         try:
             with requests.get(url, stream=True, timeout=TIMEOUT) as response:
@@ -217,13 +477,18 @@ def download(url, path, expected_type=None):
                     content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                     if not content_type.startswith(expected_type.lower()):
                         raise IOError(f"Expected {expected_type} response, got {content_type or 'no content type'}")
+                expected = response.headers.get("Content-Length")
+                if max_bytes and expected and int(expected) > max_bytes:
+                    raise IOError("Download exceeds size limit")
                 size = 0
                 with atomic_output(path) as temporary:
                     with temporary.open("wb") as file:
                         for chunk in response.iter_content(chunk_size=1024 * 1024):
                             if chunk:
-                                file.write(chunk)
                                 size += len(chunk)
+                                if max_bytes and size > max_bytes:
+                                    raise IOError("Download exceeds size limit")
+                                file.write(chunk)
                     expected = response.headers.get("Content-Length")
                     if not size or (expected and not response.headers.get("Content-Encoding") and size != int(expected)):
                         raise IOError("Empty or truncated stock media download")
@@ -233,13 +498,44 @@ def download(url, path, expected_type=None):
                 raise
 
 
+def fetch_visual(clip, target):
+    """Copy a library source into the workspace, or download a remote visual."""
+    if getattr(clip, "library_file", ""):
+        from .workspace import atomic_output
+        with atomic_output(target) as temporary:
+            shutil.copyfile(clip.download_url, temporary)
+        return
+    if clip.kind == "photo":
+        download(clip.download_url, target, expected_type="image/")
+    elif getattr(clip, "provider", "") == "coverr":
+        download(clip.download_url, target, max_bytes=COVERR_MAX_DOWNLOAD_BYTES)
+    else:
+        download(clip.download_url, target)
+
+
 def stock_providers(settings):
     return ((settings.pexels_api_key, search_pexels),
             (settings.pixabay_api_key, search_pixabay),
+            (settings.coverr_api_key, search_coverr),
             (settings.unsplash_access_key, search_unsplash))
 
 
-def source_scene(scene, index, settings, used, unusable=frozenset(), include_card=True):
+def _scene_providers(settings, kind):
+    from .local_library import search_local
+    configured = stock_providers(settings)
+    if kind == "video":
+        video_providers = tuple(provider for provider in configured[:3]
+                                if provider[1] is not search_unsplash)
+        return ((None, search_local), *video_providers, (None, search_commons), (None, search_archive))
+    photos = ((settings.pexels_api_key, search_pexels_photos),
+              (settings.pixabay_api_key, search_pixabay_photos),
+              (settings.unsplash_access_key, search_unsplash))
+    return (*photos, (None, search_commons_photos), (None, search_archive_photos))
+
+
+def source_scene(scene, index, settings, used, unusable=frozenset(), include_card=True,
+                 dedupe=None, rejected=None):
+    from .local_library import search_local
     keyword = scene["visual_keyword"].strip()
     first_word = keyword.split()[0] if keyword.split() else keyword
     tiers = [("video", keyword)]
@@ -261,33 +557,44 @@ def source_scene(scene, index, settings, used, unusable=frozenset(), include_car
             continue
         seen.add(key)
         tried.append(query)
-        providers = stock_providers(settings)[:2] if kind == "video" else stock_providers(settings)
+        providers = _scene_providers(settings, kind)
         for credential, video_search in providers:
-            if not credential:
+            if not credential and video_search not in (search_commons, search_archive,
+                                                        search_local if kind == "video" else None,
+                                                        search_commons_photos, search_archive_photos):
                 continue
-            if kind == "video":
-                search = video_search
-            elif video_search is search_pexels:
-                search = search_pexels_photos
-            elif video_search is search_pixabay:
-                search = search_pixabay_photos
-            else:
-                search = search_unsplash
             try:
-                candidates = search(query, credential, settings)
-            except (requests.RequestException, ValueError, KeyError, TypeError) as error:
-                logger.warning("Stock %s search failed for scene %s: %s", kind, index, redact(error))
+                candidates = video_search(query, credential, settings)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                provider_name = {search_commons: "Wikimedia Commons", search_archive: "Internet Archive",
+                    search_commons_photos: "Wikimedia Commons", search_archive_photos: "Internet Archive"}.get(
+                        video_search, "configured provider")
+                logger.warning("Stock %s search failed for scene %s (%s)", kind, index, provider_name)
                 continue
             for visual in candidates:
                 if visual.kind == "video" and kind == "photo" and visual.provider != "unsplash":
                     visual.kind = "photo"
                 identity = (visual.provider, visual.video_id)
-                if identity not in used and identity not in unusable:
-                    if visual.provider == "unsplash":
-                        logger.info("Scene %s: no Pexels/Pixabay video or photo for %r; using an Unsplash photo",
-                                    index, keyword)
-                    return visual
+                if identity in unusable:
+                    continue
+                last_used = (dedupe.identity_last_used(*identity)
+                             if dedupe is not None else None)
+                if identity in used or last_used is not None:
+                    if dedupe is not None:
+                        dedupe_module.remember_rejected(rejected, visual, last_used)
+                    continue
+                if visual.provider in {"unsplash", "wikimedia", "archive"} and visual.kind == "photo":
+                    logger.info("Scene %s: no earlier video/photo result for %r; using a %s photo",
+                                index, keyword, visual.provider)
+                return visual
 
+    if dedupe is not None:
+        visual = dedupe_module.last_resort(rejected, unusable)
+        if visual is not None:
+            visual.repeated = True
+            logger.info("Scene %s: reusing least recently used footage (%s %s)",
+                        index, visual.provider, visual.video_id)
+            return visual
     if include_card and settings.fallback_cards:
         names = ", ".join(f'"{query}"' for query in dict.fromkeys(tried))
         logger.info("Scene %s: no video or photo for %s; using a text card", index, names or f'"{keyword}"')
@@ -295,17 +602,36 @@ def source_scene(scene, index, settings, used, unusable=frozenset(), include_car
                       str(scene.get("narration", "")), kind="card")
     raise RuntimeError(f"No footage for scene {index}; keywords tried: {', '.join(tried)}")
 
+def _remember_clip_signature(clip, workspace, index, dedupe, rejected):
+    """Attach a signature and reject a near-duplicate unless this is a last resort."""
+    if dedupe is None:
+        return
+    path = workspace.photo(index) if clip.kind == "photo" else workspace.clip(index)
+    try:
+        signature = dedupe_module.signature_for(path)
+    except dedupe_module.DedupeError as error:
+        raise ValueError("Clip frames cannot be read") from error
+    clip.signature = signature
+    last_used = dedupe.duplicate_last_used(signature)
+    if last_used is not None and not getattr(clip, "repeated", False):
+        dedupe_module.remember_rejected(rejected, clip, last_used)
+        raise ValueError("Duplicate footage")
+    dedupe.remember(clip.provider, clip.video_id, signature)
 
-def source_broll(script, settings, workspace):
+
+def source_broll(script, settings, workspace, history=None):
+    session = dedupe_module.DedupeSession(history)
+
     from .custom_media import broll_record, load_manifest, scene_clips, source_user_clip
     manifest = load_manifest(workspace)
     user_clips = scene_clips(manifest)
     every_scene_assigned = all(index in user_clips for index in range(1, len(script["scenes"]) + 1))
-    has_provider = any((settings.pexels_api_key, settings.pixabay_api_key, settings.unsplash_access_key))
+    # Commons and Internet Archive are public providers and need no credentials.
+    has_provider = True
     generation_available = settings.visual_generation_mode != "off" and bool(settings.replicate_api_token)
     if (not has_provider and not settings.fallback_cards and not generation_available
             and not every_scene_assigned):
-        raise ValueError("PEXELS_API_KEY, PIXABAY_API_KEY or UNSPLASH_ACCESS_KEY is required")
+        raise ValueError("No stock provider is available and no visual fallback is enabled")
     # A previous manifest must not make a partially rebuilt stage look complete.
     workspace.sources.unlink(missing_ok=True)
     workspace.path("broll_inputs.json").unlink(missing_ok=True)
@@ -313,6 +639,7 @@ def source_broll(script, settings, workspace):
     previous = None
     # Counts provider attempts, not successes: a failed prediction can still be billed.
     generation = {"attempts": 0}
+    reported = set()
     embedder = None
     if settings.stock_search_mode == "intelligent":
         from .stock_embeddings import LocalEmbedder
@@ -324,33 +651,42 @@ def source_broll(script, settings, workspace):
             records.append(source_user_clip(user_clips[index], index, scene, workspace))
             continue
         unusable = set()
+        rejected = []
         candidates = []
         if settings.stock_search_mode == "intelligent" and has_provider:
             from .stock_search import intelligent_candidates
             try:
-                candidates = intelligent_candidates(scene,index,settings,workspace,used,previous,embedder)
+                candidates = intelligent_candidates(scene,index,settings,workspace,used,previous,embedder,
+                                                    dedupe=session, rejected=rejected)
             except RuntimeError:
                 # No ranked video: the photo/card tiers below still apply.
                 candidates = []
             for clip in candidates:
                 try:
                     download_visual(clip,index,settings,workspace)
-                    streams = probe(workspace.clip(index)).get("streams",[])
-                    if not any(stream.get("codec_type")=="video" and
-                               min(stream.get("width",0),stream.get("height",0))>=settings.stock_min_short_side
-                               for stream in streams):
-                        raise ValueError("Downloaded clip failed video quality validation")
+                    if clip.kind == "photo":
+                        if not workspace.photo(index).is_file():
+                            raise ValueError("Downloaded photo is missing")
+                    else:
+                        streams = probe(workspace.clip(index)).get("streams",[])
+                        if not any(stream.get("codec_type")=="video" and
+                                   min(stream.get("width",0),stream.get("height",0))>=settings.stock_min_short_side
+                                   for stream in streams):
+                            raise ValueError("Downloaded clip failed video quality validation")
+                    _remember_clip_signature(clip, workspace, index, session, rejected)
                     break
                 except (requests.RequestException,OSError,ValueError,RuntimeError):
                     workspace.clip(index).unlink(missing_ok=True)
+                    workspace.photo(index).unlink(missing_ok=True)
+                    unusable.add((clip.provider, clip.video_id))
                     logger.warning("Scene %s: ranked clip unusable; trying the next candidate",index)
             else:
                 logger.info("Scene %s: intelligent video candidates unavailable; using configured visual fallback", index)
                 clip = _source_standard_scene(scene, index, settings, workspace, used, unusable,
-                                              generation)
+                                              generation, reported, session, rejected)
         else:
             clip = _source_standard_scene(scene,index,settings,workspace,used,unusable,
-                                          generation)
+                                          generation, reported, session, rejected)
         previous = clip
         if clip.kind != "card":
             used.add((clip.provider, clip.video_id))
@@ -361,13 +697,20 @@ def source_broll(script, settings, workspace):
             record.pop("model", None)
         if not record.get("generation_mode"):
             record.pop("generation_mode", None)
+        for field in ("license_name", "license_id", "attribution", "license_url"):
+            if not record.get(field):
+                record.pop(field, None)
+        if not record.get("signature"):
+            record.pop("signature", None)
+        if not record.get("repeated"):
+            record.pop("repeated", None)
         if record.get("ranking") is None:
             record.pop("ranking",None)
         file = f"clips/scene_{index:02d}.mp4" if clip.kind == "video" else f"clips/scene_{index:02d}.jpg"
         record.update(scene_index=index)
         if clip.kind != "card":
             record.update(file=file)
-            if clip.provider in LICENSE_URLS:
+            if clip.provider in LICENSE_URLS and not record.get("license_url"):
                 record.update(license_url=LICENSE_URLS[clip.provider])
         else:
             for field in ("download_url", "width", "height", "fps", "duration", "ranking"):
@@ -380,10 +723,11 @@ def source_broll(script, settings, workspace):
         from .scene_fill import attach_fill
         # Intelligent mode reuses its ranked list; standard mode searches again.
         ranked = candidates if settings.stock_search_mode == "intelligent" and has_provider else None
-        attach_fill(record, clip, scene, script, index, settings, workspace, used, ranked)
+        attach_fill(record, clip, scene, script, index, settings, workspace, used, ranked, reported,
+                    session, rejected)
         records.append(record)
     from .effects import source_cutaways
-    source_cutaways(script, settings, workspace, records, used)
+    source_cutaways(script, settings, workspace, records, used, reported, session)
     card_count = sum(record.get("kind") == "card" for record in records)
     if card_count:
         logger.warning("%s of %s scenes used text cards", card_count, len(records))
@@ -400,10 +744,10 @@ def download_visual(clip, index, settings, workspace):
     if clip.kind == "card":
         return
     if clip.kind == "photo":
-        download(clip.download_url, workspace.photo(index), expected_type="image/")
+        fetch_visual(clip, workspace.photo(index))
         return
     if clip.provider != "unsplash":
-        download(clip.download_url, workspace.clip(index))
+        fetch_visual(clip, workspace.clip(index))
         return
     trigger_unsplash_download(clip, settings.unsplash_access_key)
     photo = workspace.path(f"clips/scene_{index:02d}.photo.jpg")
@@ -414,12 +758,14 @@ def download_visual(clip, index, settings, workspace):
         photo.unlink(missing_ok=True)
 
 
-def _source_standard_scene(scene,index,settings,workspace,used,unusable,generation=None):
+def _source_standard_scene(scene,index,settings,workspace,used,unusable,generation=None,
+                           reported=None,dedupe=None,rejected=None):
     # Expired/failed download links are unusable results too. Search the
     # remaining candidates/providers instead of repeatedly selecting them.
     for attempt in range(60):
         try:
-            clip = source_scene(scene, index, settings, used, unusable, include_card=False)
+            clip = source_scene(scene, index, settings, used, unusable, include_card=False,
+                                dedupe=dedupe, rejected=rejected)
         except RuntimeError as stock_error:
             clip = _generate_scene(scene, index, settings, workspace,
                                    generation if generation is not None else {"attempts": 0})
@@ -433,9 +779,17 @@ def _source_standard_scene(scene,index,settings,workspace,used,unusable,generati
             return clip
         try:
             download_visual(clip, index, settings, workspace)
+            if clip.kind == "video" and (clip.library_file or clip.provider == "coverr"):
+                streams = probe(workspace.clip(index)).get("streams", [])
+                if not any(stream.get("codec_type") == "video" and
+                           min(stream.get("width", 0), stream.get("height", 0)) >= settings.stock_min_short_side
+                           for stream in streams):
+                    label = "Local footage" if clip.library_file else "Coverr clip"
+                    raise ValueError(f"{label} failed video quality validation")
+            _remember_clip_signature(clip, workspace, index, dedupe, rejected)
             break
         except (requests.RequestException, OSError, ValueError, RuntimeError) as error:
-            logger.warning("Stock download failed for scene %s: %s", index, redact(error))
+            logger.warning("Stock download failed for scene %s: %s", index, safe_error_text(error))
             unusable.add((clip.provider, clip.video_id))
     else:
         raise RuntimeError(f"No downloadable footage for scene {index}; keyword: {scene['visual_keyword']}")

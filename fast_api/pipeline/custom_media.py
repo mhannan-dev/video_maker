@@ -271,3 +271,167 @@ def creator_fingerprint(workspace, settings):
     if manifest.get("clips"):
         entries["creator_clips"] = broll_record(manifest)
     return entries
+
+
+# --- Limits and checks shared by the API uploads and the CLI --------------------------------
+
+MEDIA_LIMITS = {
+    # kind: (max bytes, max seconds, allowed extensions, required stream)
+    "clip": (300 * 1024 * 1024, 600.0, (".mp4", ".mov", ".webm"), "video"),
+    "voice": (100 * 1024 * 1024, 900.0, (".mp3", ".wav", ".m4a"), "audio"),
+}
+
+
+class MediaError(ValueError):
+    """Creator media that breaks a limit. `too_large` marks the size limit (HTTP 413 in the API)."""
+
+    def __init__(self, message, too_large=False):
+        super().__init__(message)
+        self.too_large = too_large
+
+
+def check_extension(kind, name):
+    extension = Path(name).suffix.lower()
+    allowed = MEDIA_LIMITS[kind][2]
+    if extension not in allowed:
+        label = "video clip" if kind == "clip" else "voice recording"
+        raise MediaError(f"Choose a {label} file ({', '.join(allowed)})")
+    return extension
+
+
+def check_media(kind, path, size):
+    """Probe a creator file against its kind's limits; return (duration, video stream or None, has_audio)."""
+    max_bytes, max_seconds, _allowed, stream_type = MEDIA_LIMITS[kind]
+    if size <= 0:
+        raise MediaError("The file is empty")
+    if size > max_bytes:
+        raise MediaError(f"Choose a file smaller than {max_bytes // (1024 * 1024)} MB", too_large=True)
+    try:
+        metadata = probe(path)
+    except Exception:
+        raise MediaError("The file could not be read as media") from None
+    streams = metadata.get("streams") or []
+    video = next((item for item in streams if item.get("codec_type") == "video"
+                  and (item.get("disposition") or {}).get("attached_pic") != 1), None)
+    has_audio = any(item.get("codec_type") == "audio" for item in streams)
+    if stream_type == "video" and video is None:
+        raise MediaError("This clip has no video picture")
+    if stream_type == "audio" and not has_audio:
+        raise MediaError("This recording has no sound")
+    try:
+        duration = float((metadata.get("format") or {}).get("duration"))
+    except (TypeError, ValueError):
+        raise MediaError("The file's length could not be read") from None
+    if not duration > 0:
+        raise MediaError("The file's length could not be read")
+    if duration > max_seconds:
+        raise MediaError(f"Choose a file no longer than {int(max_seconds // 60)} minutes")
+    return duration, video, has_audio
+
+
+SCRIPT_LIMITS = {"title": 200, "scenes": 40, "narration": 2000, "visual_keyword": 60}
+
+
+def check_creator_script(script):
+    """The API's CreatorScript limits for a script given as JSON; returns the cleaned script."""
+    from .script_gen import validate_script
+    if not isinstance(script, dict) or not isinstance(script.get("scenes"), list):
+        raise MediaError("The script needs a title and a list of scenes")
+    unknown = set(script) - {"title", "scenes"}
+    if unknown:
+        raise MediaError(f"Unknown script fields: {', '.join(sorted(unknown))}")
+    cleaned = {"title": str(script.get("title") or "").strip(), "scenes": []}
+    if not 1 <= len(cleaned["title"]) <= SCRIPT_LIMITS["title"]:
+        raise MediaError(f"Give the script a title of 1 to {SCRIPT_LIMITS['title']} characters")
+    if not 1 <= len(script["scenes"]) <= SCRIPT_LIMITS["scenes"]:
+        raise MediaError(f"The script needs 1 to {SCRIPT_LIMITS['scenes']} scenes")
+    for number, scene in enumerate(script["scenes"], 1):
+        if not isinstance(scene, dict) or set(scene) - {"narration", "visual_keyword"}:
+            raise MediaError(f"Scene {number} needs only narration and visual_keyword")
+        item = {}
+        for field in ("narration", "visual_keyword"):
+            value = scene.get(field)
+            value = value.strip() if isinstance(value, str) else ""
+            if not 1 <= len(value) <= SCRIPT_LIMITS[field]:
+                raise MediaError(f"Scene {number} {field} must be 1 to {SCRIPT_LIMITS[field]} characters")
+            item[field] = value
+        cleaned["scenes"].append(item)
+    errors = validate_script(cleaned)
+    if errors:
+        raise MediaError("; ".join(errors))
+    return cleaned
+
+
+def parse_scene_clip(value):
+    """`N=PATH[:sound]` → (scene number, Path, keep sound)."""
+    scene, separator, rest = str(value).partition("=")
+    if not separator or not scene.strip().isdigit() or not rest:
+        raise MediaError(f"Use --scene-clip N=PATH[:sound], got {value!r}")
+    keep = rest.endswith(":sound")
+    path = rest[: -len(":sound")] if keep else rest
+    if not path:
+        raise MediaError(f"Use --scene-clip N=PATH[:sound], got {value!r}")
+    return int(scene), Path(path), keep
+
+
+def load_script_file(path, settings, split=None):
+    """A creator script from a .json file ({title, scenes}) or plain text split into scenes."""
+    from .script_gen import split_script
+    path = Path(path)
+    if not path.is_file():
+        raise MediaError(f"Script file not found: {path}")
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() == ".json":
+        import json
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise MediaError("The script file is not valid JSON") from None
+        return check_creator_script(data)
+    try:
+        result = (split or split_script)(text, settings)
+    except ValueError as error:
+        raise MediaError(str(error)) from None
+    return check_creator_script({"title": result["title"][:SCRIPT_LIMITS["title"]], "scenes": result["scenes"]})
+
+
+def prepare_cli_workspace(workspace, script, voice=None, clips=()):
+    """Copy CLI-given creator files into a new workspace and write script.json and custom_media.json.
+
+    `voice` is a Path or None; `clips` is [(scene, Path, keep sound)]. Same checks as API uploads.
+    """
+    import shutil
+    from uuid import uuid4
+    checked_clips, seen = [], set()
+    for scene, path, keep in clips:
+        if not 1 <= scene <= len(script["scenes"]):
+            raise MediaError(f"Scene {scene} is not in your script")
+        if scene in seen:
+            raise MediaError(f"Scene {scene} has more than one clip")
+        seen.add(scene)
+        checked_clips.append((scene, Path(path), keep))
+    files = [("voice", Path(voice), None)] if voice is not None else []
+    files += [("clip", path, (scene, keep)) for scene, path, keep in checked_clips]
+    for kind, path, _extra in files:
+        if not path.is_file():
+            raise MediaError(f"File not found: {path}")
+        check_extension(kind, path.name)
+        check_media(kind, path, path.stat().st_size)
+    uploads = workspace.path("uploads")
+    uploads.mkdir(exist_ok=True)
+    manifest = {"version": 1, "voice": None, "clips": []}
+    for kind, path, extra in files:
+        upload_id = uuid4().hex
+        name = f"{upload_id}{path.suffix.lower()}"
+        shutil.copyfile(path, uploads / name)
+        if kind == "voice":
+            manifest["voice"] = {"file": f"uploads/{name}", "upload_id": upload_id}
+        else:
+            scene, keep = extra
+            manifest["clips"].append({"scene": scene, "file": f"uploads/{name}", "keep_audio": keep,
+                                      "upload_id": upload_id})
+    manifest["clips"].sort(key=lambda clip: clip["scene"])
+    write_json(workspace.script, script)
+    write_json(workspace.path(MANIFEST), manifest)
+    load_manifest(workspace)
+    return manifest

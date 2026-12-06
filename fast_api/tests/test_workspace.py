@@ -91,7 +91,7 @@ def test_atomic_write_and_done_checks(tmp_path):
     assert not ws.done(
         "render",
         out_dir,
-        render_fingerprint(Settings(voiceover_enabled=False, target_duration=30)),
+        render_fingerprint(Settings(voiceover_enabled=False, target_duration=20)),
     )
 
 

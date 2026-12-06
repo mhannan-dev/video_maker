@@ -40,25 +40,31 @@ def test_voiceover_flags_override_settings_and_conflicts_are_rejected(tmp_path):
 
 
 def test_arguments_override_settings(tmp_path):
-    args = cli.parser().parse_args(["black holes", "--duration", "45", "--format", "vertical",
+    args = cli.parser().parse_args(["black holes", "--duration", "20", "--format", "vertical",
                                   "--tts-provider", "elevenlabs", "--elevenlabs-voice", "voice-abc",
                                   "--voice", "en-GB-RyanNeural", "--language", "Bangla", "--bgm", "song.wav",
                                   "--resolution", "1440p"])
     settings = Settings.load(tmp_path / "none", cli.settings_overrides(args), {})
-    assert settings.target_duration == 45 and settings.resolution == (1440,2560)
+    assert settings.target_duration == 20 and settings.resolution == (1440,2560)
     assert settings.tts_provider == "elevenlabs" and settings.elevenlabs_voice_id == "voice-abc"
     assert settings.tts_voice == "en-GB-RyanNeural" and settings.language == "bn"
     assert Path(settings.bgm_file).is_absolute()
 
 
+def test_cli_duration_cannot_exceed_twenty_seconds(tmp_path):
+    args = cli.parser().parse_args(["topic", "--duration", "21"])
+    with pytest.raises(ValueError, match="between 5 and 20 seconds"):
+        Settings.load(tmp_path / "none", cli.settings_overrides(args), {})
+
+
 @pytest.mark.parametrize("argv", [
     ["how volcanoes form"],
-    ["black holes", "--format", "vertical", "--duration", "45"],
+    ["black holes", "--format", "vertical", "--duration", "15"],
     ["ocean currents", "--voice", "en-GB-RyanNeural", "--language", "English", "--bgm", "assets/bgm/music.wav"],
     ["black holes", "--resolution", "720p"],
     ["ocean currents", "--format", "cinema", "--resolution", "1080p"],
     ["--resume", "assets/temp/20261201-153000_how-volcanoes-form"],
-    ["--resume", "assets/temp/20261201-153000_black-holes", "--format", "vertical", "--duration", "45"],
+    ["--resume", "assets/temp/20261201-153000_black-holes", "--format", "vertical", "--duration", "15"],
     ["how volcanoes form", "--cleanup"],
 ])
 def test_documented_usage_parses(argv):
@@ -123,8 +129,8 @@ def test_preflight_collects_all_problems(monkeypatch):
     with pytest.raises(RuntimeError) as error:
         cli.preflight(Settings(fallback_cards=False))
     message = str(error.value)
-    assert all(word in message for word in ("DEEPSEEK_API_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY",
-                                            "UNSPLASH_ACCESS_KEY", "FFmpeg", "ffprobe"))
+    assert all(word in message for word in ("DEEPSEEK_API_KEY", "FFmpeg", "ffprobe"))
+    assert "PEXELS_API_KEY" not in message and "PIXABAY_API_KEY" not in message
     monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
     monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
     monkeypatch.setattr(cli, "has_subtitles_filter", lambda: False)
@@ -287,7 +293,7 @@ def test_preflight_without_voiceover_still_requires_general_dependencies(monkeyp
     message = str(error.value)
     assert all(
         value in message
-        for value in ("DEEPSEEK_API_KEY", "PEXELS_API_KEY", "FFmpeg", "ffprobe")
+            for value in ("DEEPSEEK_API_KEY", "FFmpeg", "ffprobe")
     )
     assert "ELEVENLABS_API_KEY" not in message
 
@@ -542,3 +548,20 @@ def test_text_cards_require_libass_even_without_captions(monkeypatch):
     with pytest.raises(RuntimeError, match="libass"):
         cli.preflight(Settings(**keys, fallback_cards=True))
     cli.preflight(Settings(**keys, fallback_cards=False))
+
+
+def test_preflight_rejects_music_outside_the_library(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "has_subtitles_filter", lambda: True)
+    monkeypatch.setattr(cli, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(cli, "ffprobe_available", lambda: True)
+    outside = tmp_path / "elsewhere.mp3"
+    outside.write_bytes(b"music")
+    library = tmp_path / "assets/bgm"
+    library.mkdir(parents=True)
+    inside = library / "track.mp3"
+    inside.write_bytes(b"music")
+    base = dict(deepseek_api_key="fake", pexels_api_key="fake", voiceover_enabled=False,
+                subtitles_enabled=False, language="en", effects_mode="off")
+    with pytest.raises(RuntimeError, match="Put the music file in assets/bgm"):
+        cli.preflight(Settings(**base, bgm_file=str(outside)), project_root=tmp_path)
+    cli.preflight(Settings(**base, bgm_file=str(inside)), project_root=tmp_path)

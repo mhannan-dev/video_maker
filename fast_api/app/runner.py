@@ -79,11 +79,13 @@ class JobRunner:
         options = job.options
         command = [*self.command, job.topic, "--resume", str(self.store.workspace(job.id).root),
             "--duration", str(options["duration"]), "--format", options["format"], "--voice", options["voice"],
-            "--language", options.get("language", Settings.load(self.store.root / ".env").language),
             "--resolution", options.get("resolution", "1080p"),
             # Always explicit: a job keeps its stored rate even if FRAME_RATE changes later.
             "--fps", str(options.get("frame_rate", 30)),
             "--effects", options.get("effects_mode", "off")]
+        if options.get("language"):
+            # Legacy jobs without a stored language let the CLI use the installation default.
+            command += ["--language", options["language"]]
         if options.get("frame_fit") is not None:
             # Legacy jobs without a stored choice use the installation default.
             command += ["--frame-fit", options["frame_fit"]]
@@ -231,6 +233,9 @@ class JobRunner:
                             source_records = read_json(workspace.sources)
                             if not isinstance(source_records, list):
                                 raise ValueError("Invalid source records in workspace")
+                            from pipeline.media_credits import write_media_credits
+                            write_media_credits(source_records, output.with_suffix(".credits.txt"),
+                                job.options.get("bgm_title", ""), job.options.get("bgm_attribution", ""))
                             self.store.replace_sources(job.id, source_records)
                     else:
                         job.status = "failed"

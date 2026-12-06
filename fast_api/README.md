@@ -144,14 +144,87 @@ and video; changed caption inputs regenerate transcription and video. Unchanged 
 are reused. Legacy unverified speech/captions may regenerate once to establish provenance.
 Pruned workspaces reuse matching output, or recreate intermediates when options require rebuilding.
 
+## Your own script, voice and clips
+
+Instead of a topic, give your own script. Its words are used exactly as written.
+
+```powershell
+.\.venv\Scripts\python.exe fast_api\main.py --script-file my-review.json `
+  --voice-recording my-voice.m4a `
+  --scene-clip 1=unboxing.mp4:sound --scene-clip 3=closeup.mov
+```
+
+- `--script-file`: a `.json` file `{"title": ..., "scenes": [{"narration": ..., "visual_keyword": ...}]}`
+  (1–40 scenes, title up to 200 characters, narration up to 2000, keyword up to 60), or a text file
+  of up to 8000 characters that is split into scenes without changing its words (DeepSeek groups the
+  sentences when `DEEPSEEK_API_KEY` is set; otherwise sentences are grouped by length).
+- `--voice-recording`: one recording of the whole script (`.mp3`, `.wav`, `.m4a`; up to 100 MB and
+  15 minutes). It replaces text-to-speech and turns voiceover on. Whisper finds where each scene
+  starts; a warning is logged when under half of the script's words are recognised.
+- `--scene-clip N=PATH[:sound]`: your clip for scene N (`.mp4`, `.mov`, `.webm`; up to 300 MB and
+  10 minutes). Repeat for more scenes. Add `:sound` to keep the clip's own sound, mixed under the
+  narration at `CLIP_AUDIO_VOLUME` (default 0.35). Scenes without a clip use stock footage as usual;
+  when every scene has a clip no stock key is needed.
+
+These are the same checks as the studio's uploads. The files are copied into the new workspace, so
+`--resume` reuses them; the flags cannot be combined with `--resume`.
+
+## Local footage library
+
+Video jobs scan the configured local library before searching online stock footage.
+By default, `LOCAL_FOOTAGE_DIR=assets` scans the `assets/` tree recursively. Files in
+`temp/`, `uploads/`, `bgm/`, `fonts/`, dot-folders, and symbolic links are ignored.
+Set `LOCAL_FOOTAGE_DIR=` to disable local footage, or point it at a subfolder under
+`assets/`; paths outside `assets/` are rejected.
+
+The scanner reads JSON metadata next to each video. It supports either a list of
+records with a `filename` field, or an object with `license` and a `videos` list
+whose entries have a `file` field. A record may include title, category/group, query,
+provider, id, page/source URL, author, licence, status, and dimensions. Only missing
+or `downloaded` status entries are considered. Files with no record or an unknown
+licence can still match by their file name; their credits say “Licence unknown — check
+before publishing” and include the relative local file name. Clips below
+`STOCK_MIN_SHORT_SIDE` are skipped; missing dimensions are probed and cached under
+`assets/temp/local-footage-index.json`.
+
+For each scene, the best unused local video match is tried first. If it misses
+`LOCAL_FOOTAGE_MIN_MATCH` (default `0.5`, range `0.1`–`1.0`) or fails validation, the
+pipeline continues to online providers and existing fallbacks. Local clips are also
+offered first for fill clips and subtle cutaways. In intelligent mode, matching local
+clips are ranked first; online video search starts only when there is no local match
+or every local candidate fails validation. Selected media is copied into the job
+workspace; the library files are never moved or modified. Changing the eligible
+library contents invalidates the B-roll resume fingerprint.
+
 ## Stock media providers
 
-B-roll searches Pexels then Pixabay videos for the full keyword, matching Pexels/Pixabay photos,
-then video/photo results for the keyword's first word. When no video or photo matches, the
-default text-card fallback uses the narration's opening sentence instead of repeating an unrelated
-clip. Unsplash remains a final photo source after Pexels/Pixabay photos for each query. Set any of
-`PEXELS_API_KEY`, `PIXABAY_API_KEY` or `UNSPLASH_ACCESS_KEY`; missing or failing providers are
-skipped in that order. Unsplash needs only `UNSPLASH_ACCESS_KEY` for public search
+B-roll searches Pexels, Pixabay then Coverr videos for the full keyword, matching
+Pexels/Pixabay photos, then video/photo results for the keyword's first word. When no video or
+photo matches, the default text-card fallback uses the narration's opening sentence instead of
+repeating an unrelated clip. Unsplash remains a final photo source after Pexels/Pixabay photos for
+each query. Set any of `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `COVERR_API_KEY` or
+`UNSPLASH_ACCESS_KEY`; missing or failing providers are skipped in that order. Coverr search is
+opt-in, uses its free API, and applies a conservative 45-request hourly budget. Coverr's terms and
+licence require the creator credit shown in Behind the footage, so review
+https://coverr.co/license before enabling it.
+
+Coverr's command-line tool and the pipeline share the same client. Set `COVERR_API_KEY` in `.env`, then
+from `fast_api/`:
+
+```powershell
+..\.venv\Scripts\python.exe -m pipeline.coverr search --type video --query "office" --orientation landscape --limit 5
+..\.venv\Scripts\python.exe -m pipeline.coverr download --type video --query "office" --dry-run
+..\.venv\Scripts\python.exe -m pipeline.coverr download --type audio --query "corporate" --genre corporate
+```
+
+The tool returns at most 10 items per run, skips ids already saved under `assets/free-stock-video/coverr/`
+or `assets/bgm/`, and writes creator/licence attribution metadata without download URLs. Video saves
+require a usable stream at least `--min-short-side` (default 720) on its shorter side. It only accepts
+free, non-AI, non-sponsored Coverr results; Coverr has no image endpoint, so `--type image` exits without a
+request (use Pexels, Pixabay or Unsplash photos). All Coverr requests, including searches, share a
+45-request hourly budget.
+
+Unsplash needs only `UNSPLASH_ACCESS_KEY` for public search
 (`UNSPLASH_SECRET_KEY` is stored and redacted but not sent). Each Unsplash photo becomes a short
 silent MP4. Pexels/Pixabay photo fallbacks are retained as images and rendered with slow, alternating
 Ken Burns motion at the scene's exact duration. Source records keep the photographer, public page
@@ -200,8 +273,8 @@ visual content from the search query. Missing descriptions receive zero semantic
 Quality uses resolution/FPS; continuity uses aspect/FPS similarity. They do not measure blur, colour,
 aesthetics or scene action. The sources panel explains this basis and each component's weight.
 
-Pexels/Pixabay results share one pool, with at most three queries and 30 candidates by default.
-If that pool has no unused video and `UNSPLASH_ACCESS_KEY` is set, Unsplash photos are searched
+Pexels/Pixabay/Coverr results share one pool, with at most three queries and 30 candidates by
+default. If that pool has no unused video and `UNSPLASH_ACCESS_KEY` is set, Unsplash photos are searched
 instead, so photos never outrank an available video. Only unused candidates meeting the minimum
 short side (360 px default) qualify. Invalid downloads/video
 advance to the next ranked result without repeated planning/search. A workspace-local SQLite index caches
@@ -263,7 +336,7 @@ for older scripts; Bangla uses the bundled Bengali font and libass. Top-aligned
 captions move key text to a lower safe zone. Subtle requires libass even with captions
 off. Effects increase rendering time.
 
-Related cutaways use existing Pexels/Pixabay credentials and one supporting-detail
+Related cutaways use existing Pexels/Pixabay/Coverr credentials and one supporting-detail
 query per configured video provider for scenes 1, 3, 5 and 7, at most four per video.
 The renderer uses them only on scenes at least four seconds long. An unavailable or
 failed secondary clip is logged and the main shot is retained. Off makes no extra
@@ -276,7 +349,7 @@ Changing effects or losing recorded cutaway files invalidates stale resume artif
 render fills the scene in this order:
 
 1. Slow the clip down, to no less than 0.75× speed.
-2. Play a **fill clip**: one extra unused Pexels/Pixabay clip for the same scene,
+2. Play a **fill clip**: one extra unused Pexels/Pixabay/Coverr clip for the same scene,
    downloaded during B-roll when the main clip looks short for the scene's estimated
    length (narration words ÷ speaking rate, or target duration ÷ scenes without
    narration). It is credited in Behind the footage as "Fill clip".
