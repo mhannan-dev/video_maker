@@ -12,10 +12,12 @@ export interface StudioPreset {
   captionStyle: CaptionStyle;
 }
 
+// Subtitles stay off by default (2026-12-06, creator decision). A preset still picks the caption
+// style used when the creator switches Subtitles on.
 export const STUDIO_PRESETS: StudioPreset[] = [
-  { id: "short", label: "YouTube Short / Reel", hint: "Vertical, fast, word-by-word captions", format: "vertical", duration: 15, effects: "subtle", subtitles: true, captionStyle: "highlight" },
-  { id: "explainer", label: "Explainer", hint: "Landscape, captions, gentle motion", format: "landscape", duration: 20, effects: "subtle", subtitles: true, captionStyle: "outline" },
-  { id: "square", label: "Square post", hint: "Square feed post with boxed captions", format: "square", duration: 15, effects: "subtle", subtitles: true, captionStyle: "box" },
+  { id: "short", label: "YouTube Short / Reel", hint: "Vertical and fast. Turn on Subtitles for word-by-word captions", format: "vertical", duration: 15, effects: "subtle", subtitles: false, captionStyle: "highlight" },
+  { id: "explainer", label: "Explainer", hint: "Landscape with gentle motion. Subtitles are optional", format: "landscape", duration: 20, effects: "subtle", subtitles: false, captionStyle: "outline" },
+  { id: "square", label: "Square post", hint: "Square feed post. Turn on Subtitles for boxed captions", format: "square", duration: 15, effects: "subtle", subtitles: false, captionStyle: "box" },
   { id: "calm", label: "Calm documentary", hint: "Landscape, simple cuts, no captions", format: "landscape", duration: 20, effects: "off", subtitles: false, captionStyle: "outline" },
 ];
 

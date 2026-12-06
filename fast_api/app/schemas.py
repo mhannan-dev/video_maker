@@ -91,7 +91,7 @@ class SplitScript(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     text: str = Field(min_length=1, max_length=8000)
     language: Literal["bn", "en"] | None = None
-    duration: float | None = Field(default=None, ge=5, le=900)
+    duration: float | None = Field(default=None, ge=MIN_VIDEO_DURATION_SECONDS, le=MAX_VIDEO_DURATION_SECONDS)
 
     @field_validator("text")
     @classmethod
@@ -116,6 +116,59 @@ class DraftScript(BaseModel):
         if len(value) > limit:
             raise ValueError(f"Keep the topic within {limit} characters for a {duration:g}-second video")
         return value
+
+
+class ScriptQualityCheck(CreatorScript):
+    """An edited script and the selected render settings for advisory evaluation."""
+    duration: float = Field(ge=MIN_VIDEO_DURATION_SECONDS, le=MAX_VIDEO_DURATION_SECONDS, allow_inf_nan=False)
+    language: Literal["bn", "en"]
+
+
+class ProductionSheet(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title_options: list[str] = Field(min_length=1, max_length=10)
+    hook: str = Field(min_length=1, max_length=2000)
+    script_outline: list[str] | str = Field(min_length=1, max_length=80)
+    visual_editing_notes: list[str] | str = Field(default_factory=list, max_length=80)
+    thumbnail_idea: str = Field(min_length=1, max_length=2000)
+    description: str = Field(default="", max_length=5000)
+    hashtags: list[str] | str = Field(default_factory=list, max_length=30)
+    cta: str = Field(default="", max_length=1000)
+
+    @field_validator("title_options")
+    @classmethod
+    def clean_titles(cls, values):
+        cleaned = [item.strip() for item in values if item.strip()]
+        if not cleaned or any(len(item) > 200 for item in cleaned):
+            raise ValueError("Provide 1–10 non-empty titles of at most 200 characters")
+        return cleaned
+
+    @field_validator("script_outline", "visual_editing_notes", mode="before")
+    @classmethod
+    def normalize_lines(cls, value):
+        if isinstance(value, str):
+            return [line.strip(" -\t") for line in value.splitlines() if line.strip(" -\t")]
+        return value
+
+    @field_validator("hashtags", mode="before")
+    @classmethod
+    def normalize_hashtags(cls, value):
+        if isinstance(value, str):
+            return [item.strip().lstrip("#") for item in value.replace(",", " ").split() if item.strip("#")]
+        return value
+
+    @field_validator("script_outline", "visual_editing_notes", "hashtags")
+    @classmethod
+    def clean_text_list(cls, values):
+        if any(not item.strip() or len(item) > 1000 for item in values):
+            raise ValueError("List values must be non-empty and at most 1000 characters")
+        return [item.strip() for item in values]
+
+
+class ProductionProjectUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    selected_title: str | None = Field(default=None, min_length=1, max_length=200)
+    checked_items: list[StrictInt] | None = Field(default=None, max_length=80)
 
 
 CreateJob.model_rebuild()

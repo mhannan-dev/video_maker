@@ -1,5 +1,46 @@
 # Pipeline CLI: voiceover and music modes
 
+## YouTube Studio integration
+
+Install the backend requirements from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r fast_api\requirements-web.txt
+```
+
+In Google Cloud Console, create a **Web application** OAuth client, enable **YouTube Data API v3**
+and **YouTube Analytics API**, and configure the OAuth consent screen and test users. Add the exact
+public web callback URL `http://localhost:3000/api/auth/youtube/callback` to the OAuth client's
+authorized redirect URIs for local development. Use your public HTTPS web origin in production.
+The application requests channel read, upload, Analytics read, and `youtube.force-ssl` scopes.
+Google may require consent-screen verification before other accounts can use the integration.
+
+Add these settings to the local `fast_api/.env` file; never commit that file or place credentials in
+the browser. Keep the checked-in `.env.example` values blank:
+
+```dotenv
+YOUTUBE_CLIENT_ID=
+YOUTUBE_CLIENT_SECRET=
+YOUTUBE_REDIRECT_URI=http://localhost:3000/api/auth/youtube/callback
+YOUTUBE_TOKEN_ENCRYPTION_KEY=
+```
+
+Generate a Fernet encryption key with:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Copy the generated key into `YOUTUBE_TOKEN_ENCRYPTION_KEY` in your local environment. Back it up
+securely: losing it makes stored channel credentials unreadable. `YOUTUBE_CLIENT_ID`,
+`YOUTUBE_CLIENT_SECRET`, and `YOUTUBE_TOKEN_ENCRYPTION_KEY` are server-only values. Set the redirect
+URI to match the URL registered with Google exactly. YouTube uploads are limited by the web proxy to
+300 MB in this version; upload visibility defaults to private.
+
+No new frontend npm dependency is needed. Start the FastAPI service and Next.js app normally; the
+dashboard is available at `/youtube`. Without the YouTube settings, the rest of the Studio continues
+to work, and the dashboard explains that channel setup is required.
+
 ## Operational logs
 
 The FastAPI service and pipeline write UTF-8 daily logs to fast_api/logs/, separately as
@@ -17,7 +58,7 @@ requested duration.
 
 ## Language, voices and fonts
 
-Bangla (`bn`) is the default language. Choose Bangla or English on the New video form; API jobs
+Bangla (`bn`) is the default language. Choose Bangla or English on the Generate Video form; API jobs
 accept `language: "bn"` or `language: "en"`. Existing CLI and `.env` values `Bangla`, `Bengali`,
 `বাংলা` and `English` remain accepted. A CLI run can select English with `--language en`, and an
 installation can set `LANGUAGE=en` as its default. Each saved job keeps its chosen language when it
@@ -461,3 +502,39 @@ CLI and API runs alike. It contains:
 Unknown-licence local files say "Licence unknown — check before publishing". The API
 serves the file at `GET /api/jobs/{id}/credits` (`text/plain`; `404 Credits not
 available` when there is none), and the studio's job page has a **Copy credits** button.
+
+## Sign in with Google (OIDC)
+
+The studio can sign people in through one OIDC provider. Google works out of the box.
+
+1. In Google Cloud Console, create an OAuth client of type **Web application**.
+   - Authorized JavaScript origin: `http://localhost:3000`
+   - Authorized redirect URI: `http://localhost:3000/api/auth/google/callback`
+2. Set these in the root `.env` (never commit the values or the downloaded JSON file):
+   ```
+   OIDC_ISSUER=https://accounts.google.com
+   OIDC_CLIENT_ID=<client id>
+   OIDC_CLIENT_SECRET=<client secret>
+   OIDC_REDIRECT_URI=http://localhost:3000/api/auth/google/callback
+   ```
+3. While the consent screen is in **Testing**, add your Google account as a test user.
+4. Restart `.\run.ps1`. The sign-in page shows **Continue with Google**.
+
+How it behaves:
+
+- **All or nothing.** If all four settings are empty, provider sign-in is off. If only some
+  are set, or the redirect URI doesn't end with `/api/auth/google/callback`, the server
+  stops with an error. Outside localhost the redirect URI must use https.
+- **The flow.** `GET /api/auth/oidc/login` starts an authorization-code flow with PKCE. Its
+  state is single-use and expires after 10 minutes. The callback checks the ID token's
+  signature, issuer, audience, expiry and nonce, then creates the account and a personal
+  workspace on first sign-in.
+- **Identity.** An account is identified by issuer and subject. A matching email never
+  links two accounts. Email is stored only when Google says it is verified.
+- **Tokens.** Provider tokens are thrown away after the check. Codes and tokens are never
+  logged, and the access log hides the callback's query string.
+- **Limits.** A client address can start 20 sign-ins per 15 minutes; after that it gets `429`.
+- **Failures.** A failed or cancelled sign-in returns to `/?signin=failed` or
+  `/?signin=cancelled` with no session.
+- **Quick login.** Local quick login still works next to it when
+  `AUTH_DEV_QUICKLOGIN_ENABLED=true`.

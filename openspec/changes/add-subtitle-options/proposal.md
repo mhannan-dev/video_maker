@@ -16,7 +16,7 @@ Subtitles are a single fixed look today: white outlined text, bottom-centre, six
 - Add **delivery**: `burn_subtitles` (default `true`). When `false`, the video is rendered clean, and the captions are delivered only as a file.
 - Whenever subtitles are enabled, save `output/<video name>.srt` next to the MP4, and offer it as **Download SRT** in the web UI via `GET /api/jobs/{id}/subtitles`.
 - The subtitles step saves Whisper's **word timestamps** to `words.json`, so captions can be built at render time with the job's words-per-caption and highlight timing, without transcribing again.
-- Add a "Subtitles" section on the New video form: on/off, style, position, size, colour, words per caption, and "Burn into video", with a small live preview on the existing poster.
+- Add a "Subtitles" section on the Generate Video form: on/off, style, position, size, colour, words per caption, and "Burn into video", with a small live preview on the existing poster.
 - The job detail page shows the chosen caption settings.
 
 Assumptions (recommended defaults; confirm before apply if wrong):
@@ -50,7 +50,7 @@ Assumptions (recommended defaults; confirm before apply if wrong):
   - `runner.command_for` passes them as flags
   - new `GET /api/jobs/{id}/subtitles` (SRT download)
   - `/api/options` returns the presets and defaults
-- Frontend: Subtitles section on the New video form, caption preview, Download SRT on job detail, settings on job detail.
+- Frontend: Subtitles section on the Generate Video form, caption preview, Download SRT on job detail, settings on job detail.
 - Dependencies: none.
 - Tests: config validation, CLI and runner flag mapping, ASS generation for each style and position, highlight timing from word timestamps, the fallback for old workspaces, SRT copy and download, API validation, and UI tests. All tests are offline.
 - Coordination:

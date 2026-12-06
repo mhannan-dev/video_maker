@@ -1,4 +1,4 @@
-import type {Job,QaReport,UploadKind,UploadRecord} from "./types";
+import type {Job,ProductionProject,ProductionProjectUpdate,ProductionProjectsResult,ProductionSheet,QaReport,UploadKind,UploadRecord,YouTubePrivacy,YouTubeUploadResult} from "./types";
 
 export class ApiUnreachable extends Error {
   constructor(){super("Backend not running — start it with .\\run.ps1"); this.name="ApiUnreachable";}
@@ -71,6 +71,49 @@ export function uploadFile(kind:UploadKind,file:File,onProgress?:(percent:number
 /** Delete an upload that no job has used yet. */
 export async function deleteUpload(id:string):Promise<void>{
   await api<null>(`/uploads/${encodeURIComponent(id)}`,{method:"DELETE"});
+}
+export const productionProjects=()=>api<ProductionProjectsResult>("/projects");
+export const createProductionProject=(sheet:ProductionSheet)=>api<ProductionProject>("/projects",{method:"POST",body:JSON.stringify(sheet)});
+export const updateProductionProject=(id:string,update:ProductionProjectUpdate)=>api<ProductionProject>(`/projects/${encodeURIComponent(id)}`,{method:"PATCH",body:JSON.stringify(update)});
+export const youtubeConnection=()=>api<import("./types").YouTubeConnection>("/youtube/connection");
+export const youtubeStats=()=>api<import("./types").YouTubeStats>("/youtube/stats");
+export const recentYouTubeVideos=()=>api<import("./types").YouTubeVideosResult>("/youtube/videos/recent");
+export const disconnectYouTube=()=>api<null>("/youtube/connection",{method:"DELETE"});
+export function beginYouTubeConnection(){if(typeof window!=="undefined")window.location.assign("/api/auth/youtube/login");}
+/** Upload a rendered local video through the same-origin API proxy with CSRF and transfer progress. */
+export function uploadYouTubeVideo(file:File,metadata:{title:string;description:string;tags:string[];privacy_status:YouTubePrivacy},onProgress?:(percent:number)=>void):Promise<YouTubeUploadResult>{
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    const form=new FormData();
+    form.append("file",file);
+    form.append("title",metadata.title);
+    form.append("description",metadata.description);
+    form.append("tags",JSON.stringify(metadata.tags));
+    form.append("privacy_status",metadata.privacy_status);
+    xhr.open("POST","/api/youtube/upload");
+    const csrf=csrfToken();
+    if(csrf)xhr.setRequestHeader("X-CSRF-Token",decodeURIComponent(csrf));
+    xhr.upload.onprogress=event=>{if(event.lengthComputable&&onProgress)onProgress(Math.round(event.loaded/event.total*100));};
+    xhr.onerror=()=>reject(new ApiUnreachable());
+    xhr.onabort=()=>reject(new ApiUnreachable());
+    xhr.onload=()=>{
+      if(xhr.status>=500){reject(new ApiUnreachable());return;}
+      if(xhr.status===401&&typeof window!=="undefined")window.dispatchEvent(new Event("auth:unauthorized"));
+      let body:unknown=null;
+      try{body=xhr.responseText?JSON.parse(xhr.responseText):null;}catch{body=null;}
+      if(xhr.status===422){
+        const fields:Record<string,string>={};
+        for(const error of (body as {detail?:{loc?:string[];msg?:string}[]})?.detail||[])fields[String(error.loc?.at(-1)||"form")]=error.msg||"Invalid value";
+        reject(new FieldErrors(fields));return;
+      }
+      if(xhr.status<200||xhr.status>=300){
+        const detail=(body as {detail?:unknown})?.detail;
+        reject(new ActionError(typeof detail==="string"?detail:"The YouTube upload could not be completed.",xhr.status));return;
+      }
+      resolve(body as YouTubeUploadResult);
+    };
+    xhr.send(form);
+  });
 }
 export const activeRefresh=(value?:Job|Job[])=>{
   // SWR creates its first polling timer before the initial fetch resolves.

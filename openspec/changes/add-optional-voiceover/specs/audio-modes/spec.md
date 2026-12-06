@@ -8,7 +8,7 @@ subtitle behavior, progress reporting and resumed output consistent with that ch
 ## ADDED Requirements
 
 ### Requirement: Optional narration
-The system SHALL let creators enable or disable voiceover for each new video. Narration SHALL
+The system SHALL let creators enable or disable voiceover for each Generate Video. Narration SHALL
 remain enabled by default unless an installation default or explicit request disables it.
 Existing persisted jobs without the option SHALL retain narrated behavior. Disabling narration
 SHALL skip speech synthesis and transcription and normalize subtitles to off.
@@ -88,13 +88,13 @@ repeating script or footage generation.
 - **THEN** old voiceover/subtitle artifacts do not enter the new output and the final render is rebuilt
 
 ### Requirement: Expose the choice in studio and API
-The New video form SHALL expose a Voiceover on/off control. Turning it off SHALL hide or disable
+The Generate Video form SHALL expose a Voiceover on/off control. Turning it off SHALL hide or disable
 voice/provider controls, switch subtitles off and prevent enabling them until voiceover is on.
 Turning voiceover back on SHALL leave subtitles off until explicitly selected. Job details SHALL
 show the saved audio mode. The existing API SHALL accept and return the optional boolean mode.
 
 #### Scenario: Change controls
-- **WHEN** a creator disables voiceover on the New video form
+- **WHEN** a creator disables voiceover on the Generate Video form
 - **THEN** subtitles switch off, narration-specific controls no longer apply, and the music choice
   remains available
 

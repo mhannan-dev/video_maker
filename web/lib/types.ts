@@ -25,7 +25,22 @@ export type UploadKind = "clip"|"voice";
 export interface UploadRecord {id:string; kind:UploadKind; filename:string; size_bytes:number; duration:number; width:number|null; height:number|null; has_audio:boolean; created_at:string; used_by_job:string|null}
 export interface ScriptScene {narration:string; visual_keyword:string}
 export interface CreatorScript {title:string; scenes:ScriptScene[]}
-export interface SplitScriptResult {title:string; scenes:ScriptScene[]; fallback:boolean}
+export type ScriptHintField = "narration"|"visual_keyword"|"script";
+export interface ScriptHint {scene:number|null; field:ScriptHintField; code:string; message:string}
+export interface ScriptHintsResult {hints:ScriptHint[]}
+export interface DraftScriptResult extends CreatorScript {hints:ScriptHint[]}
+export interface SplitScriptResult extends CreatorScript {fallback:boolean; hints:ScriptHint[]}
+export interface ScriptQualityCheckRequest extends CreatorScript {duration:number; language:LanguageCode}
+export interface ProductionSheet {title_options:string[]; hook:string; script_outline:string[]; visual_editing_notes:string[]; thumbnail_idea:string; description:string; hashtags:string[]; cta:string}
+export interface ProductionProject {id:string; sheet:ProductionSheet; selected_title:string|null; checked_items:number[]; created_at:string; updated_at:string}
+export interface ProductionProjectsResult {projects:ProductionProject[]}
+export interface ProductionProjectUpdate {selected_title?:string|null; checked_items?:number[]}
+export interface YouTubeConnection {connected:boolean; channel_id?:string; channel_title?:string; connected_at?:string}
+export interface YouTubeStats {start_date:string; end_date:string; views:number; estimatedMinutesWatched:number; watchTimeHours:number; subscribersGained:number; subscribersLost:number; subscriberChange:number}
+export interface YouTubeVideo {id:string; title:string; thumbnail:string|null; published_at:string|null; url:string; view_count:number}
+export interface YouTubeVideosResult {videos:YouTubeVideo[]}
+export type YouTubePrivacy = "private"|"unlisted"|"public";
+export interface YouTubeUploadResult {id:string; url:string; privacy_status:YouTubePrivacy; upload_status:string}
 export interface SceneClip {scene:number; upload_id:string; keep_audio:boolean}
 export interface JobOptions {effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; duration:number; format:VideoFormat; resolution?:string; frame_rate?:FrameRate; voice:string; language?:LanguageCode|string; bgm:string; tts_provider?:TTSProvider; demo_mode?:boolean; bgm_attribution?:string; bgm_title?:string; subtitles_enabled?:boolean; subtitle_style?:CaptionStyle; subtitle_position?:CaptionPosition; subtitle_size?:CaptionSize; subtitle_color?:CaptionTextColor; subtitle_highlight_color?:CaptionHighlightColor; subtitle_words?:number; burn_subtitles?:boolean; voiceover_enabled?:boolean; stock_search_mode?:StockSearchMode; custom_script?:boolean; voice_recording?:boolean; user_clip_count?:number}
 export interface NewJob {effects_mode?:EffectsMode; visual_generation_mode?:VisualGenerationMode; voiceover_enabled:boolean; subtitles_enabled?:boolean; subtitle_style?:CaptionStyle; subtitle_position?:CaptionPosition; subtitle_size?:CaptionSize; subtitle_color?:CaptionTextColor; subtitle_highlight_color?:CaptionHighlightColor; subtitle_words?:number; burn_subtitles?:boolean; topic?:string; script?:CreatorScript; voice_upload_id?:string|null; scene_clips?:SceneClip[]; stock_search_mode?:StockSearchMode; duration:number; format:VideoFormat; resolution:VideoResolution; frame_rate:FrameRate; voice?:string; bgm:string; tts_provider?:TTSProvider; language:LanguageCode}

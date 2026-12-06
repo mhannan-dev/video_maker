@@ -40,7 +40,7 @@ fast_api/
   tests/fixtures/fake_pipeline.py   # stand-in CLI for tests/e2e
   requirements.txt, requirements-dev.txt, requirements-web.txt, pytest.ini
 web/                        # Next.js (App Router, TypeScript, Tailwind)
-  app/page.tsx              # New video form + recent jobs
+  app/page.tsx              # Generate Video form + recent jobs
   app/jobs/page.tsx         # History with status filter
   app/jobs/[id]/page.tsx    # Progress, log, actions, player, sources
   app/setup/page.tsx        # Setup status

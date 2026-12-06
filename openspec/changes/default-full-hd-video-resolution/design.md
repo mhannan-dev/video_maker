@@ -1,4 +1,4 @@
-# Design: Default new videos to Full HD
+# Design: Default Generate Videos to Full HD
 
 ## Current behavior
 

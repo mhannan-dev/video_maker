@@ -17,7 +17,7 @@ Business, trade and economy explainers in the style of The Business Standard, Vo
   Overlays sit in layout zones that never overlap the caption area.
 - Add a **brand kit** read from `.env`: `BRAND_PRIMARY`, `BRAND_ACCENT`, `BRAND_TEXT` (hex colours), `BRAND_FONT` (a font family in `assets/fonts/`), `BRAND_LOGO` (an image under `assets/brand/`) and `BRAND_LOGO_POSITION`. It applies to graphics and overlays. Unset values fall back to neutral defaults.
 - Format numbers by language. English uses Western digits with K/M/B/T. Bangla uses Bengali digits with হাজার/লাখ/কোটি.
-- Make graphics **opt-in per run**: CLI `--graphics`, `.env` `DATA_GRAPHICS=off|on` (default `off`), and a "Data graphics (beta)" toggle on the New video form. With graphics off, the script prompt, the step list outcome and the rendered video are unchanged.
+- Make graphics **opt-in per run**: CLI `--graphics`, `.env` `DATA_GRAPHICS=off|on` (default `off`), and a "Data graphics (beta)" toggle on the Generate Video form. With graphics off, the script prompt, the step list outcome and the rendered video are unchanged.
 - Show the figures and their sources on the job detail page with the note: "Figures were written by AI. Check them before publishing."
 - Editing a graphic in `script.json` and resuming the run re-renders only that graphic. Each graphic clip records a fingerprint of its spec, duration, resolution and brand kit, and a changed fingerprint makes the step not done for that scene.
 
@@ -55,7 +55,7 @@ Out of scope (from the same wishlist, separate future changes): world and region
   - `pipeline/cli.py`: `--graphics` and the new step
 - Workspace files: `graphics/scene_NN.mp4` plus `graphics/scene_NN.json` (fingerprint), and `render/overlays.ass`. Existing workspaces without graphics resume unchanged, because the `graphics` step is complete when no scene has a graphic.
 - Backend: the `CreateJob.graphics` boolean (default `false`) is passed to the runner as `--graphics`, and a `GET /api/jobs/{id}/graphics` endpoint returns the job's graphic specs and sources.
-- Frontend: the New video toggle and its warning copy, a "Figures & sources" panel on job detail, and a "Graphics" entry in the step labels.
+- Frontend: the Generate Video toggle and its warning copy, a "Figures & sources" panel on job detail, and a "Graphics" entry in the step labels.
 - Dependencies: `Pillow` added to `fast_api/requirements.txt`. No new services and no network use during rendering.
 - Assets: an optional `assets/brand/` directory for the logo. Bangla graphics need a Bengali-capable font in `assets/fonts/`, and preflight reports when none is found.
 - Tests: validation, number formatting (English/Bangla), layout zones, frame rendering, fingerprint invalidation, broll skip, render command composition, CLI/API option passing, and frontend toggle/panel. Every test is offline.

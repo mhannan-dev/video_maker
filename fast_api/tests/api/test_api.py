@@ -276,7 +276,7 @@ def test_create_read_sources_video_ranges_and_actions(client):
     assert result.status_code == 201
     job = result.json()
     assert job["status"] == "queued" and job["topic"] == "black holes"
-    assert job["options"]["resolution"] == "720p"
+    assert job["options"]["resolution"] == "1080p"
     assert client.get(f"/api/jobs/{job['id']}/video").status_code == 404
     done = wait_job(client, job["id"], "succeeded")
     assert set(done["steps"].values()) == {"done"} and done["log"]

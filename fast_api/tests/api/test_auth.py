@@ -237,3 +237,12 @@ def test_quick_login_rejects_unknown_accounts_and_identity_fields(
         assert client.get("/api/auth/me").status_code == 401
         with Session(database_engine) as session:
             assert session.query(UserRecord).count() == 0
+
+
+def test_require_csrf_hands_the_session_to_routes(tmp_path, database_engine, quick_login):
+    """Regression: `require_csrf` must return the auth context. Without it every CSRF-protected
+    route that reads `context.workspace_id` (create job, uploads, delete) failed with 500."""
+    with TestClient(create_app(tmp_path, engine=database_engine)) as client:
+        quick_login(client)
+        response = client.delete("/api/uploads/" + "0" * 32)
+        assert response.status_code == 404, response.text

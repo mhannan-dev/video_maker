@@ -10,7 +10,7 @@ Every video is rendered at a fixed 30 fps, hard-coded in two FFmpeg commands in 
   - Install default via `.env` (`FRAME_RATE`), CLI flag `--fps`, and an optional `frame_rate` field on `POST /api/jobs`.
   - Unknown values are rejected (`422` in the API, a CLI usage error, or a configuration error naming `FRAME_RATE`).
 - The renderer conforms every scene clip and the final MP4 to the chosen frame rate instead of the fixed 30. Frames are dropped or duplicated to match. There is no motion interpolation.
-- `/api/options` returns the frame-rate presets and the default. The New video form gets a "Frame rate" select next to "Video resolution", with a hint that 60 fps takes longer to render and makes larger files.
+- `/api/options` returns the frame-rate presets and the default. The Generate Video form gets a "Frame rate" select next to "Video resolution", with a hint that 60 fps takes longer to render and makes larger files.
 - The job detail page shows the job's frame rate. Jobs created before this change, and CLI-only workspaces, show `30 fps`.
 - The default stays 30 fps, so existing jobs, CLI runs and resumed workspaces render exactly as before.
 

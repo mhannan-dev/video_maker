@@ -1,0 +1,14 @@
+#!/bin/sh
+# Blocks commits that add secrets. Enable once per clone:  git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)" || exit 1
+scanner="$root/.githooks/secret_scan.py"
+
+# Prefer the project venv. A bare "python" on Windows can be the Store alias, which hangs.
+for candidate in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" python3 "py -3"; do
+  if $candidate -c "import sys" >/dev/null 2>&1; then
+    exec $candidate -I "$scanner"
+  fi
+done
+
+echo "Secret scan: no Python found, so the commit is blocked. Create the .venv or install Python 3." >&2
+exit 1

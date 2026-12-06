@@ -314,12 +314,12 @@ is the short edge, so 1080p means 1920×1080, 1080×1920, 1080×1080, 1080×1350
 2520×1080 respectively; the long edge is rounded to an even pixel count. Higher
 resolution takes longer to render and creates a larger file. Set `VIDEO_FORMAT`,
 pass `--format landscape|vertical|square|portrait|cinema`, or pick a canvas on the
-New video form. Landscape keeps the 1920×1080 CLI default. Set
+Generate Video form. Landscape keeps the 1920×1080 CLI default. Set
 `OUTPUT_RESOLUTION=720p` or `OUTPUT_RESOLUTION=1440p` in `.env`, or pass
 `--resolution 720p`, `--resolution 1080p`, or `--resolution 1440p`.
 
 **Frame rate.** Choose **24**, **25**, **30** (default) or **60** fps: set `FRAME_RATE=25` in
-`.env`, pass `--fps 60` to the CLI, or pick "Frame rate" on the New video form. Every
+`.env`, pass `--fps 60` to the CLI, or pick "Frame rate" on the Generate Video form. Every
 scene is conformed to that rate by dropping or duplicating frames (no motion
 interpolation). Use 25 for PAL broadcast. 60 fps roughly doubles render time and
 file size, and stock footage shot at 24–30 fps does not look smoother at 60.

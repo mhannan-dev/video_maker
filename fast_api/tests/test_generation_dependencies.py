@@ -53,7 +53,7 @@ def stages_for(ws, tmp_path, settings):
     stages["voiceover"].side_effect = speech
     stages["subtitles"].side_effect = lambda: ws.subtitles.write_text("new captions")
     def render():
-        atomic_write(ws.output_path(tmp_path/"output"), b"new video")
+        atomic_write(ws.output_path(tmp_path/"output"), b"Generate Video")
         if settings.subtitles_enabled:
             # The real render writes the sidecar SRT next to the video.
             atomic_write(ws.output_srt(tmp_path/"output"), "new captions")

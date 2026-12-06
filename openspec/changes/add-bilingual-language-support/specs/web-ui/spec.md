@@ -3,10 +3,10 @@
 ## ADDED Requirements
 
 ### Requirement: Language picker
-The new video form SHALL ask for the video language (Bangla or English, defaulting to the configured language) before the voice provider and voice. The voice list SHALL show only voices that speak the chosen language (and multilingual ElevenLabs voices). Changing the language SHALL select that language's default voice. The topic field SHALL accept Bangla text.
+The Generate Video form SHALL ask for the video language (Bangla or English, defaulting to the configured language) before the voice provider and voice. The voice list SHALL show only voices that speak the chosen language (and multilingual ElevenLabs voices). Changing the language SHALL select that language's default voice. The topic field SHALL accept Bangla text.
 
 #### Scenario: Opens in Bangla
-- **WHEN** the user opens the New video form on an install with the default language
+- **WHEN** the user opens the Generate Video form on an install with the default language
 - **THEN** Bangla is selected, `bn-BD-NabanitaNeural` is the selected voice, and English is available as the other choice
 
 #### Scenario: Switch to English

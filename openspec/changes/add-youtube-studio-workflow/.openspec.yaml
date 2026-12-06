@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-06
+goal: Enable workspace-scoped YouTube production and publishing workflows in
+  FastAPI and the Next.js Studio.

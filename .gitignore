@@ -58,3 +58,6 @@ desktop.ini
 .playwright-test.db
 web/.next-playwright/
 web/.next-playwright-e2e-*/
+
+# Google Cloud OAuth client downloads hold a client secret; keep them out of git.
+*client_secret*.json

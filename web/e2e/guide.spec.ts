@@ -28,7 +28,7 @@ for(const viewport of [{name:"desktop",width:1440,height:900},{name:"mobile",wid
     // The guide only links back to the form; reading it never submits or changes a job.
     expect(posts).toEqual([]);
     expect((await (await page.request.get("/api/jobs")).json()).length).toBe(jobsBefore);
-    await page.getByRole("link",{name:"Start a new video"}).click();
-    await expect(page).toHaveURL(/\/new\/video$/);
+    await page.getByRole("link",{name:"Start a Generate Video"}).click();
+    await expect(page).toHaveURL(/\/generate\/video$/);
   });
 }

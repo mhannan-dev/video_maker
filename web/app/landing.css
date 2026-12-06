@@ -107,6 +107,37 @@
   font-size: 13px;
 }
 
+/* "Continue with Google": a link styled like the primary button. */
+.provider-signin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.provider-signin[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+.signin-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+.signin-divider::before,
+.signin-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line, currentColor);
+  opacity: 0.4;
+}
+
 .seed-heading {
   display: flex;
   justify-content: space-between;

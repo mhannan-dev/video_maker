@@ -13,7 +13,8 @@ def test_split_returns_scenes_with_the_creators_words(client):
     response = client.post("/api/scripts/split", json={"text": TEXT, "language": "en"})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"title", "scenes", "fallback"}
+    assert set(body) == {"title", "scenes", "fallback", "hints"}
+    assert isinstance(body["hints"], list)
     assert body["fallback"] is True
     assert " ".join(scene["narration"] for scene in body["scenes"]) == TEXT
     assert all(set(scene) == {"narration", "visual_keyword"} for scene in body["scenes"])
@@ -72,9 +73,10 @@ def test_draft_returns_only_creator_script_fields(client, tmp_path, monkeypatch)
     monkeypatch.setattr(main_module, "compose_script", compose)
     response = client.post("/api/scripts/draft", json={"topic": "Why the sea is salty", "duration": 12, "language": "en"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"title": "Salt", "scenes": [
+    assert {key: response.json()[key] for key in ("title", "scenes")} == {"title": "Salt", "scenes": [
         {"narration": "Rivers carry salt.", "visual_keyword": "river"},
         {"narration": "The sun leaves it behind.", "visual_keyword": "sun over sea"}]}
+    assert isinstance(response.json()["hints"], list)
     assert seen == {"topic": "Why the sea is salty", "duration": 12, "language": "en", "effects": "off"}
 
 
@@ -118,3 +120,31 @@ def test_draft_fake_mode_is_deterministic_and_offline(tmp_path, monkeypatch, dat
     assert first == second
     assert first["title"] == "Salt" and len(first["scenes"]) >= 1
     assert all(set(scene) == {"narration", "visual_keyword"} for scene in first["scenes"])
+    assert isinstance(first["hints"], list)
+
+
+def test_check_returns_hint_shape_without_provider_key(client):
+    response = client.post("/api/scripts/check", json={
+        "title": "Bangla script",
+        "scenes": [{"narration": "সাল ২০২৬ খুব গুরুত্বপূর্ণ", "visual_keyword": "শেয়ার বাজার"}],
+        "duration": 15,
+        "language": "bn",
+    })
+    assert response.status_code == 200, response.text
+    hints = response.json()["hints"]
+    assert {key: hints[0][key] for key in ("scene", "field", "code")} == {
+        "scene": 1, "field": "narration", "code": "digits"
+    }
+    assert any(hint["code"] == "not_english" and hint["field"] == "visual_keyword" for hint in hints)
+    assert all(set(hint) == {"scene", "field", "code", "message"} for hint in hints)
+
+
+def test_check_validation_auth_and_csrf(client):
+    valid = {"title": "Title", "scenes": [{"narration": "Words here", "visual_keyword": "market trade"}],
+             "duration": 15, "language": "en"}
+    for payload in ({**valid, "duration": 4}, {**valid, "language": "fr"}, {key: value for key, value in valid.items() if key != "duration"}):
+        assert client.post("/api/scripts/check", json=payload).status_code == 422, payload
+    assert client.post("/api/scripts/check", json=valid,
+                       headers={"X-CSRF-Token": "invalid"}).status_code == 403
+    client.cookies.clear()
+    assert client.post("/api/scripts/check", json=valid).status_code == 401

@@ -1,5 +1,8 @@
 "use client";
 import type { CreatorScript, ScriptScene } from "@/lib/types";
+import type { LanguageCode, ScriptHint } from "@/lib/types";
+import { useScriptHints } from "@/lib/use-script-hints";
+import { HintSummary, SceneHints } from "./script-hints";
 
 export const MAX_NARRATION = 2000;
 export const MAX_KEYWORD = 60;
@@ -21,7 +24,11 @@ export function cleanDraft(draft: CreatorScript): CreatorScript {
 }
 
 /** Editable review of a drafted script: the narration shown here is what the video will say. */
-export function ScriptReview({ draft, onChange, onDiscard }: { draft: CreatorScript; onChange: (draft: CreatorScript) => void; onDiscard: () => void }) {
+export function ScriptReview({ draft, onChange, onDiscard, duration, language, initialHints }: {
+  draft: CreatorScript; onChange: (draft: CreatorScript) => void; onDiscard: () => void;
+  duration: number; language: LanguageCode; initialHints: ScriptHint[];
+}) {
+  const hints = useScriptHints(draft, duration, language, initialHints);
   function changeScene(index: number, patch: Partial<ScriptScene>) {
     onChange({ ...draft, scenes: draft.scenes.map((scene, position) => position === index ? { ...scene, ...patch } : scene) });
   }
@@ -38,6 +45,7 @@ export function ScriptReview({ draft, onChange, onDiscard }: { draft: CreatorScr
       <label htmlFor="draft-title">Video title</label>
       <input id="draft-title" value={draft.title} maxLength={200} onChange={event => onChange({ ...draft, title: event.target.value })} />
     </div>
+    <HintSummary hints={hints} />
     <ol className="script-review-scenes">
       {draft.scenes.map((scene, index) => {
         const number = index + 1;
@@ -48,8 +56,10 @@ export function ScriptReview({ draft, onChange, onDiscard }: { draft: CreatorScr
           </div>
           <label htmlFor={`draft-narration-${number}`}>Scene {number} narration</label>
           <textarea id={`draft-narration-${number}`} rows={3} value={scene.narration} maxLength={MAX_NARRATION} aria-invalid={!scene.narration.trim()} onChange={event => changeScene(index, { narration: event.target.value })} />
+          <SceneHints hints={hints} scene={number} field="narration" />
           <label htmlFor={`draft-keyword-${number}`}>Scene {number} visual keyword</label>
           <input id={`draft-keyword-${number}`} value={scene.visual_keyword} maxLength={MAX_KEYWORD} aria-invalid={!scene.visual_keyword.trim()} onChange={event => changeScene(index, { visual_keyword: event.target.value })} />
+          <SceneHints hints={hints} scene={number} field="visual_keyword" />
         </li>;
       })}
     </ol>

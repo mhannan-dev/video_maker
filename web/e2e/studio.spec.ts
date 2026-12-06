@@ -8,10 +8,47 @@ test.beforeEach(async({page})=>{
   expect((await (await page.request.get("/api/options")).json()).fake_mode).toBe(true);
 });
 
+test("legacy video paths redirect to Generate Video",async({page})=>{
+  await page.goto("/new/video");
+  await expect(page).toHaveURL(/\/generate\/video$/);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/generate\/video$/);
+});
+
+test("pasted script hints refresh, clear after correction, and never block creation",async({page})=>{
+  await page.goto("/generate/video");
+  const ownMedia=page.locator("details.own-media");
+  await ownMedia.locator("summary").click();
+  await ownMedia.getByRole("switch",{name:/Write your own script/}).check();
+  await ownMedia.getByLabel("Your script").fill("বাংলাদেশের বাজার দ্রুত বদলাচ্ছে।");
+  await ownMedia.getByRole("button",{name:"Split into scenes"}).click();
+  const keyword=ownMedia.getByRole("textbox",{name:"Scene 1 visual keyword"});
+  await expect(keyword).toBeVisible();
+
+  const checkBad=page.waitForResponse(response=>response.url().endsWith("/api/scripts/check"));
+  await keyword.fill("শেয়ার বাজার");
+  await checkBad;
+  await expect(ownMedia.getByText(/Use an English search phrase/)).toBeVisible();
+
+  const checkGood=page.waitForResponse(response=>response.url().endsWith("/api/scripts/check"));
+  await keyword.fill("container port");
+  await checkGood;
+  await expect(ownMedia.getByText(/Use an English search phrase/)).toHaveCount(0);
+
+  const checkVisible=page.waitForResponse(response=>response.url().endsWith("/api/scripts/check"));
+  await keyword.fill("শেয়ার বাজার");
+  await checkVisible;
+  await expect(ownMedia.getByText(/Use an English search phrase/)).toBeVisible();
+  const created=page.waitForResponse(response=>response.url().endsWith("/api/jobs")&&response.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  expect((await created).status()).toBe(201);
+  await expect(page).toHaveURL(/\/jobs\/\d{8}-\d{6}_/);
+});
+
 test("create a video, finish all steps, play and download through the range proxy",async({page})=>{
   await page.goto("/");
   await expect(page.getByLabel("Video language")).toHaveValue("bn");
-  await expect(page).toHaveURL(/\/new\/video$/);
+  await expect(page).toHaveURL(/\/generate\/video$/);
   await expect(page.getByRole("button",{name:"Create video"})).toBeVisible();
   await page.screenshot({path:"test-results/studio-desktop.png",fullPage:true});
   await page.getByRole("switch",{name:/Choose voice provider/}).check();
@@ -26,6 +63,7 @@ test("create a video, finish all steps, play and download through the range prox
   const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
   const saved=await (await created).json();
+  expect(saved.options.resolution).toBe("1080p");
   expect(saved.options.frame_rate).toBe(25);
   expect(saved.options.effects_mode).toBe("subtle");
   expect(saved.options.stock_search_mode).toBe("standard");
@@ -95,13 +133,13 @@ test("the newest finished video plays and downloads from the creation sidebar",a
   await expect(page).toHaveURL(/\/jobs\/\d{8}-\d{6}_/);
   const jobPath=new URL(page.url()).pathname;
   await expect(page.getByText("Your story is ready",{exact:true})).toBeVisible();
-  await page.goto("/new/video");
+  await page.goto("/generate/video");
   const player=page.getByLabel("Latest video");
   await expect(player).toBeVisible();
   await expect(player).toHaveAttribute("src",`/api${jobPath}/video`);
   await expect(page.getByRole("heading",{name:"A sidebar preview story"})).toBeVisible();
   await expect(page.locator(".sidebar-player-pill")).toContainText("9:16");
-  await expect(page.locator(".sidebar-player-meta")).toContainText("720p");
+  await expect(page.locator(".sidebar-player-meta")).toContainText("1080p");
   await expect(page.locator(".sidebar-player-meta")).toContainText("10s");
   expect(await player.evaluate((node:HTMLVideoElement)=>node.paused)).toBe(true);
   await expect.poll(()=>player.evaluate((node:HTMLVideoElement)=>node.readyState)).toBeGreaterThanOrEqual(2);
@@ -220,7 +258,7 @@ test("a preset and a reviewed script are used for the video",async({page})=>{
   await page.getByRole("button",{name:"Review script first"}).click();
   const review=page.getByRole("region",{name:"Review your script"});
   await expect(review).toBeVisible();
-  await review.getByLabel("Scene 1 narration").fill("Rivers carry salt to the sea, one grain at a time.");
+  await review.getByRole("textbox",{name:"Scene 1 narration"}).fill("Rivers carry salt to the sea, one grain at a time.");
   const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
   const request=(await created).request().postDataJSON();

@@ -10,8 +10,8 @@ function UI({children}:{children:React.ReactNode}){
 type Step={title:React.ReactNode;body:React.ReactNode};
 
 const STEPS:Step[]=[
-  {title:<>সাইডবার থেকে <UI>New video</UI> খুলুন</>,
-   body:<>বাম দিকের sidebar-এ <UI>New video</UI>-তে click করুন। এখানেই পুরো video-র settings এক form-এ থাকে।</>},
+  {title:<>সাইডবার থেকে <UI>Generate Video</UI> খুলুন</>,
+   body:<>বাম দিকের sidebar-এ <UI>Generate Video</UI>-তে click করুন। এখানেই পুরো video-র settings এক form-এ থাকে।</>},
   {title:<>একটা topic লিখুন, বা নিজের script দিন</>,
    body:<><UI>What&apos;s your video about?</UI> box-এ আপনার topic লিখুন: কী বলবেন, কার জন্য, আর শেষটা কেমন হবে। Idea না এলে <UI>Try an example</UI> থেকে একটা chip বেছে নিন। Topic থেকেই studio নিজে story / voiceover script, narration আর stock B-roll footage বানায়। নিজের লেখা narration থাকলে নিচের <UI>Your own media</UI> খুলে <UI>Write your own script</UI> বেছে নিন; তখন topic box লুকিয়ে যায়।</>},
   {title:<>নিজের script, voice আর clip</>,
@@ -33,7 +33,7 @@ const STEPS:Step[]=[
   {title:<><UI>Create video</UI> চাপুন আর progress দেখুন</>,
    body:<><UI>Create video</UI> চাপলে project page খোলে। Script, footage, voiceover, subtitles আর render ধাপগুলো একে একে শেষ হয়; চাইলে <UI>Cancel</UI> করতে পারেন, আর আটকে গেলে <UI>Resume</UI> দিয়ে যেখানে থেমেছিল সেখান থেকে আবার চালান।</>},
   {title:<>Finished video দেখুন ও download করুন</>,
-   body:<>শেষ হলে project page-এই video play হয়। <UI>Download MP4</UI> দিয়ে video, আর subtitles থাকলে <UI>Download SRT</UI> দিয়ে caption file নিন। <UI>Quality checks</UI> দেখায় render ঠিক আছে কিনা, আর <UI>Behind the footage</UI>-এ প্রতিটি scene-এর source ও licence থাকে। পরে খুঁজতে <UI>History</UI>-তে যান; সর্বশেষ video <UI>New video</UI> page-এর ডান দিকে <UI>YOUR LATEST VIDEO</UI>-তেও থাকে।</>},
+   body:<>শেষ হলে project page-এই video play হয়। <UI>Download MP4</UI> দিয়ে video, আর subtitles থাকলে <UI>Download SRT</UI> দিয়ে caption file নিন। <UI>Quality checks</UI> দেখায় render ঠিক আছে কিনা, আর <UI>Behind the footage</UI>-এ প্রতিটি scene-এর source ও licence থাকে। পরে খুঁজতে <UI>History</UI>-তে যান; সর্বশেষ video <UI>Generate Video</UI> page-এর ডান দিকে <UI>YOUR LATEST VIDEO</UI>-তেও থাকে।</>},
 ];
 
 export default function VideoGuide(){
@@ -52,6 +52,16 @@ export default function VideoGuide(){
           <h2 id="guide-upload-title">নিজের media</h2>
           <p><UI>Your own media</UI> section-এ নিজের script, এক voice recording আর প্রতি scene-এর নিজের clip দেওয়া যায়। যেসব scene-এ নিজের clip দেবেন না, সেগুলো আগের মতোই stock, photo, text card বা AI visual পাবে। নিজের clip-এর credit job page-এ &quot;Your clip&quot; / &quot;Provided by you&quot; হিসেবে দেখাবে।</p>
         </section>
+        <section className="panel guide-note" aria-labelledby="guide-script-title">
+          <h2 id="guide-script-title">ভালো script লেখার নিয়ম</h2>
+          <ul>
+            <li>প্রতি scene-এ একটি idea রাখুন।</li>
+            <li>প্রতি scene-এ ১০–১৫টি বাংলা শব্দ লিখুন।</li>
+            <li>Footage search-এর জন্য ২–৪ শব্দের camera-ready English keyword দিন।</li>
+            <li>পরপর scene-এ একই keyword ব্যবহার করবেন না।</li>
+            <li>Bangla narration-এ সংখ্যা অঙ্কে না লিখে কথায় লিখুন।</li>
+          </ul>
+        </section>
         <section className="panel guide-note" aria-labelledby="guide-tips-title">
           <h2 id="guide-tips-title">ছোট tips</h2>
           <ul>
@@ -60,7 +70,7 @@ export default function VideoGuide(){
             <li>Video আর সব file আপনার computer-এই থাকে।</li>
           </ul>
         </section>
-        <Link className="primary guide-cta" href="/new/video" lang="en">Start a new video</Link>
+        <Link className="primary guide-cta" href="/generate/video" lang="en">Start a Generate Video</Link>
       </aside>
     </div>
   </>;

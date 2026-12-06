@@ -23,11 +23,11 @@ test("the sidebar links to the guide and marks it current on /guide",()=>{
   expect(link).toHaveAttribute("href","/guide");
   expect(link).toHaveAttribute("aria-current","page");
   expect(link).toHaveClass("active");
-  expect(within(nav).getByRole("link",{name:"New video"})).not.toHaveAttribute("aria-current");
+  expect(within(nav).getByRole("link",{name:"Generate Video"})).not.toHaveAttribute("aria-current");
 });
 
 test("the guide link keeps its accessible name and is not current elsewhere",()=>{
-  route.pathname="/new/video";
+  route.pathname="/generate/video";
   render(<Shell><p>content</p></Shell>);
   // At the icon-only breakpoint the text is visually hidden; aria-label keeps the name.
   const link=screen.getByRole("link",{name:"Video guide"});
@@ -38,7 +38,7 @@ test("the guide link keeps its accessible name and is not current elsewhere",()=
 test("the guide explains topic-driven generation with exact control labels and Bangla copy",()=>{
   const {container}=render(<VideoGuide/>);
   const text=container.textContent||"";
-  for(const label of ["New video","What's your video about?","Choose your canvas","Video resolution","Frame rate",
+  for(const label of ["Generate Video","What's your video about?","Choose your canvas","Video resolution","Frame rate",
     "Stock video search","Unmatched scene visuals","Video effects","Voiceover","Narration voice","Subtitles",
     "Background music","Use YouTube Audio Library music","Track title","Artist","This track requires attribution",
     "Attribution text from YouTube","Import and select track","Create video","Download MP4","Download SRT","History",
@@ -57,5 +57,5 @@ test("reading the guide submits nothing and has no form controls",()=>{
   const {container}=render(<VideoGuide/>);
   expect(container.querySelector("form,input,select,textarea,button")).toBeNull();
   expect(globalThis.fetch).not.toHaveBeenCalled();
-  expect(screen.getByRole("link",{name:"Start a new video"})).toHaveAttribute("href","/new/video");
+  expect(screen.getByRole("link",{name:"Start a Generate Video"})).toHaveAttribute("href","/generate/video");
 });

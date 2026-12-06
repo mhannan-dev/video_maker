@@ -81,7 +81,7 @@ test("own script, voice recording and a scene clip finish with creator credits",
 
 test("the expanded own-media form has no horizontal overflow on a phone",async({page})=>{
   await page.setViewportSize({width:390,height:844});
-  await page.goto("/new/video");
+  await page.goto("/generate/video");
   const details=await openOwnMedia(page);
   await details.getByLabel("Add your clip for scene 1").scrollIntoViewIfNeeded();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);

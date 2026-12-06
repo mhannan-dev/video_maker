@@ -3,10 +3,13 @@ from copy import deepcopy
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+import logging
+import os
 from pathlib import Path
 import re
 import shutil
 import threading
+import uuid
 
 from sqlalchemy import delete, select
 from sqlalchemy.engine import Engine
@@ -21,6 +24,7 @@ HISTORY_LIMIT = 2000
 
 
 LICENCE_FIELDS = ("license_id", "license_version", "license_name", "attribution")
+logger = logging.getLogger(__name__)
 
 
 def public_licence(item):
@@ -456,6 +460,98 @@ class JobStore:
         if record is None:
             raise KeyError("Unknown job")
         return self.get(job_id)
+
+    # Files the render step writes next to `output/<stem>.mp4` (subtitles and credits).
+    OUTPUT_SIDECARS = (".srt", ".credits.txt")
+
+    @classmethod
+    def _owned_output_files(cls, output_path):
+        """The job's MP4 plus its sidecar files that exist as real files beside it."""
+        if output_path is None:
+            return []
+        files = [output_path]
+        for suffix in cls.OUTPUT_SIDECARS:
+            sidecar = output_path.with_suffix(suffix)
+            try:
+                if sidecar.parent == output_path.parent and sidecar.is_file() and not sidecar.is_symlink():
+                    files.append(sidecar)
+            except OSError:
+                continue
+        return files
+
+    def delete_for_workspace(self, job_id, workspace_id):
+        """Remove a stopped job and its owned files, restoring them if DB deletion fails."""
+        with self.lock:
+            directory = self._workspace_directory(job_id)
+            with Session(self.engine) as session:
+                record = session.scalar(select(JobRecord).where(
+                    JobRecord.id == job_id, JobRecord.workspace_id == workspace_id
+                ))
+            if record is None:
+                raise KeyError("Unknown job")
+            job = self._from_record(record)
+            if job.status in {"queued", "running"}:
+                raise ValueError("Stop the video before removing this project")
+
+            workspace_dir = directory if directory.is_dir() else None
+            output_path = None
+            if workspace_dir is not None and job.output_file:
+                output_root = (self.root / "output").resolve()
+                candidate = Workspace(workspace_dir).output_path(output_root)
+                try:
+                    owned = (
+                        candidate.parent.resolve() == output_root
+                        and candidate.name == job.output_file
+                        and not candidate.is_symlink()
+                        and candidate.is_file()
+                        and self.output_is_unique(job_id, candidate.name)
+                    )
+                except OSError:
+                    owned = False
+                if owned:
+                    output_path = candidate
+
+            quarantine = self.base / ".removed" / f"{job_id}-{uuid.uuid4().hex}"
+            staged = []
+            try:
+                if workspace_dir is not None:
+                    quarantine.mkdir(parents=True, exist_ok=False)
+                    staged_workspace = quarantine / "workspace"
+                    os.replace(workspace_dir, staged_workspace)
+                    staged.append((staged_workspace, workspace_dir))
+                for owned_path in self._owned_output_files(output_path):
+                    quarantine.mkdir(parents=True, exist_ok=True)
+                    staged_output = quarantine / owned_path.name
+                    os.replace(owned_path, staged_output)
+                    staged.append((staged_output, owned_path))
+
+                with self.engine.begin() as connection:
+                    connection.execute(delete(JobSourceRecord).where(JobSourceRecord.job_id == job_id))
+                    connection.execute(delete(MediaUsageRecord).where(MediaUsageRecord.job_id == job_id))
+                    result = connection.execute(delete(JobRecord).where(
+                        JobRecord.id == job_id, JobRecord.workspace_id == workspace_id
+                    ))
+                    if result.rowcount != 1:
+                        raise KeyError("Unknown job")
+            except BaseException:
+                restored = True
+                for staged_path, original_path in reversed(staged):
+                    try:
+                        if staged_path.exists() and not original_path.exists():
+                            os.replace(staged_path, original_path)
+                    except OSError:
+                        restored = False
+                        logger.exception("Could not restore staged files for removed job %s", job_id)
+                if restored and quarantine.exists():
+                    shutil.rmtree(quarantine, ignore_errors=True)
+                raise
+
+            if quarantine.exists():
+                try:
+                    shutil.rmtree(quarantine)
+                except OSError:
+                    logger.warning("Could not purge staged files for removed job %s", job_id)
+            return job
 
     def sources_for_workspace(self, job_id, workspace_id):
         self._workspace_directory(job_id)

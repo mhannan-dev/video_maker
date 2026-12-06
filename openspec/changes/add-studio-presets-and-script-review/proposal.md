@@ -8,7 +8,7 @@ The script is also a black box. The studio writes it during the job, so a wrong 
 
 ## What Changes
 
-- **Presets.** A "Start from a preset" row on the new-video form: YouTube Short / Reel, Explainer, Square post and Calm documentary. One click sets canvas, length, effects, subtitles and caption style. Every value stays editable, and nothing changes in the job request shape.
+- **Presets.** A "Start from a preset" row on the new-video form: YouTube Short / Reel, Explainer, Square post and Calm documentary. One click sets canvas, length, effects and caption style; subtitles stay off by default (creator decision, 2026-12-06). Every value stays editable, and nothing changes in the job request shape.
 - **Advanced settings fold.** Resolution, frame rate, stock video search and unmatched scene visuals move into a folded "Advanced settings" section. It opens by itself when it holds a problem the creator must see (for example intelligent search that needs setup, or a server error for one of those fields).
 - **Review script first.** A new, optional "Review script first" button under the topic. It drafts the script with the same generator a job uses and shows each scene's narration and visual keyword for editing. Scenes can be removed. "Create video" then sends the reviewed script as a creator script (the existing `script` field), so the narration is spoken word for word. Editing the topic or discarding the draft returns to the normal topic flow.
 - **New route** `POST /api/scripts/draft`. It returns `{title, scenes:[{narration, visual_keyword}]}` without creating a job. A missing DeepSeek key or a provider failure is a `409` with a friendly message. Fake mode returns a deterministic offline draft.

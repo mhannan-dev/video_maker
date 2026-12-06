@@ -51,6 +51,7 @@ Phase 1 is done only when **all** of these are true:
 
 - Planning uses OpenSpec: proposal → specs → design → tasks, then apply. Don't archive a change unless the user asks.
 - Tick a task only after its stated verification passes. If a task can't be met as written, leave it unticked and report why.
-- Never print, log or commit secrets. That covers the root `.env`, `rust_api/.env` and `laravel_rust_api/.env`. Add new settings to `.env.example` only.
+- Never print, log, commit or push secrets. That covers the root `.env`, `rust_api/.env`, `laravel_rust_api/.env` and downloaded credential files such as Google's `client_secret_*.json`. Add new settings to `.env.example` only, with empty values.
+- The pre-commit secret scan must stay on: run `git config core.hooksPath .githooks` once per clone. It blocks commits that add secret files or real-looking keys (`.githooks/secret_scan.py`; `--all` scans the whole tree). Never bypass it with `--no-verify`. A fake value in a test may carry a `secret-scan: allow` comment on that line.
 - Don't commit build output or dependencies (`target/`, `node_modules/`, `.venv/`, `output/`, `assets/temp/`).
 - Commit only when the user asks.

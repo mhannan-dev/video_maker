@@ -15,7 +15,7 @@ After the final MP4 is written, the render step SHALL measure it and save a qual
 
 #### Scenario: Re-render
 - **WHEN** a run is resumed and the render step runs again
-- **THEN** the quality report is replaced with one for the new video
+- **THEN** the quality report is replaced with one for the Generate Video
 
 ### Requirement: Quality checks never fail a job
 Every finding SHALL be a warning. A job's success SHALL NOT depend on its quality report.

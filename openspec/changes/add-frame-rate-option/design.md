@@ -10,7 +10,7 @@ See proposal.md (Why). Current state:
 - Pass 2 joins the scenes with the concat demuxer and `-c copy`. That only works because every scene clip shares a size, codec, time base and frame rate.
 - Settings precedence lives in `Settings.load` (defaults < `.env` < environment < overrides). Each field is read from the environment by its upper-cased name. Integers go through `_INT_FIELDS`.
 - The web runner (`app/runner.py::command_for`) turns persisted job options into CLI flags. Job options are a JSON column (`app/db.py`), so a new option key needs no migration.
-- `/api/options` already returns `resolution_presets` and `defaults.resolution`. The New video form and job detail live in `web/components/studio.tsx`.
+- `/api/options` already returns `resolution_presets` and `defaults.resolution`. The Generate Video form and job detail live in `web/components/studio.tsx`.
 
 ## Goals / Non-Goals
 

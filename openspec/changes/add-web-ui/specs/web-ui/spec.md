@@ -6,10 +6,10 @@ Gives users a browser interface to create faceless videos, watch their progress,
 
 ## ADDED Requirements
 
-### Requirement: New video form
+### Requirement: Generate Video form
 The UI SHALL provide a form with a topic field, duration presets (10, 15, 20, 30, 60 seconds; default 15), a format choice (landscape or vertical), a voice picker filled from the available voices, and a BGM choice (random, none, or a listed track), and SHALL submit it as a new job and then show that job.
 
-#### Scenario: Submit new video
+#### Scenario: Submit Generate Video
 - **WHEN** the user enters "how volcanoes form", picks 20 seconds and vertical, and submits
 - **THEN** a job is created with those options and the job's page is shown
 
@@ -60,11 +60,11 @@ The UI SHALL list all jobs and CLI runs, newest first, with topic or title, dura
 - **THEN** only failed jobs are listed
 
 ### Requirement: Setup status
-The UI SHALL show a setup panel listing each prerequisite from the setup status as ready or missing with a short fix hint, and SHALL warn on the new video form when a required prerequisite is missing.
+The UI SHALL show a setup panel listing each prerequisite from the setup status as ready or missing with a short fix hint, and SHALL warn on the Generate Video form when a required prerequisite is missing.
 
 #### Scenario: Missing DeepSeek key
 - **WHEN** the DeepSeek key is not configured
-- **THEN** the new video form shows a warning that videos cannot be generated until `DEEPSEEK_API_KEY` is set in `.env`
+- **THEN** the Generate Video form shows a warning that videos cannot be generated until `DEEPSEEK_API_KEY` is set in `.env`
 
 ### Requirement: API unreachable
 The UI SHALL show a clear message with the command to start the backend when the API cannot be reached, instead of a blank or broken page.

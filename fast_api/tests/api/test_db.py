@@ -114,7 +114,7 @@ def test_migration_creates_tables_and_second_upgrade_is_noop():
     upgrade_to_head(engine)
     with engine.connect() as connection:
         version_after = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-    assert version_before == version_after == "0005_media_usage_and_licences"
+        assert version_before == version_after == "0006_youtube_studio"
     engine.dispose()
 
 
@@ -250,4 +250,22 @@ def test_media_usage_and_licence_migration_upgrades_and_downgrades():
         assert "media_usage" not in inspect(connection).get_table_names()
         columns = {column["name"] for column in inspect(connection).get_columns("job_sources")}
         assert "license_id" not in columns and "license_version" not in columns
+    engine.dispose()
+
+
+def test_youtube_studio_migration_upgrades_and_downgrades():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    with engine.begin() as connection:
+        config = alembic_config(connection)
+        command.upgrade(config, "0005_media_usage_and_licences")
+        command.upgrade(config, "0006_youtube_studio")
+        tables = set(inspect(connection).get_table_names())
+        assert {"production_projects", "youtube_connections", "youtube_oauth_transactions"} <= tables
+        project_indexes = {item["name"] for item in inspect(connection).get_indexes("production_projects")}
+        assert "ix_production_projects_workspace_updated" in project_indexes
+
+        command.downgrade(config, "0005_media_usage_and_licences")
+        tables = set(inspect(connection).get_table_names())
+        assert not {"production_projects", "youtube_connections", "youtube_oauth_transactions"} & tables
+        assert "media_usage" in tables
     engine.dispose()

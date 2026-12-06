@@ -1,12 +1,12 @@
-# Default new videos to Full HD
+# Default Generate Videos to Full HD
 
 ## Why
 
-The rendering pipeline already uses 1080p by default, but the web options endpoint and create-job schema use 720p. Aligning these defaults gives new videos the expected Full HD output whether they are created in the studio or through the API.
+The rendering pipeline already uses 1080p by default, but the web options endpoint and create-job schema use 720p. Aligning these defaults gives Generate Videos the expected Full HD output whether they are created in the studio or through the API.
 
 ## What changes
 
-- `/api/options` reports `1080p` as the default resolution for new videos.
+- `/api/options` reports `1080p` as the default resolution for Generate Videos.
 - A create-job request that omits `resolution` uses `1080p`.
 - The web form continues to initialize its resolution from `/api/options`, so it selects Full HD automatically.
 - 720p and 1440p remain available as explicit choices.

@@ -5,4 +5,4 @@
 - [x] 2.1 Set `/api/options` and the create-job request schema defaults to 1080p; inspect both declarations after the change.
 
 ## 3. Web behavior
-- [x] 3.1 Confirm the new video form continues to initialize from `defaults.resolution`; inspect the form state initialization and API options contract.
+- [x] 3.1 Confirm the Generate Video form continues to initialize from `defaults.resolution`; inspect the form state initialization and API options contract.

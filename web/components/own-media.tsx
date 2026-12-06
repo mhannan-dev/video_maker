@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ActionError, api, deleteUpload, FieldErrors, uploadFile } from "@/lib/api";
-import type { CreatorScript, LanguageCode, ScriptScene, SplitScriptResult } from "@/lib/types";
+import type { CreatorScript, LanguageCode, ScriptHint, ScriptScene, SplitScriptResult } from "@/lib/types";
+import { useScriptHints } from "@/lib/use-script-hints";
+import { HintSummary, needsCreatorClip, SceneHints } from "./script-hints";
 
 export interface OwnClip {
   uploadId: string;
@@ -39,6 +41,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
   const [scenes, setScenes] = useState<ScriptScene[] | null>(null);
+  const [qualityHints, setQualityHints] = useState<ScriptHint[]>([]);
   const [fallback, setFallback] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [voice, setVoice] = useState<OwnVoice | null>(null);
@@ -53,6 +56,8 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
   const uploading = voiceProgress !== null || Object.keys(clipProgress).length > 0;
   const emptyKeyword = scenes ? scenes.findIndex(scene => !scene.visual_keyword.trim()) : -1;
   const problem = emptyKeyword >= 0 ? `Give scene ${emptyKeyword + 1} a visual keyword.` : null;
+  const script = scenes ? { title: title.trim() || "My video", scenes } : null;
+  const hints = useScriptHints(script, duration, language, qualityHints);
 
   useEffect(() => {
     onChange({
@@ -78,6 +83,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
     setError("");
     if (!next) {
       setText(""); setTitle(""); setScenes(null); setFallback(false);
+      setQualityHints([]);
       resetMedia();
     }
   }
@@ -87,6 +93,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
     // The creator's words changed, so old scenes and uploads no longer match.
     if (scenes || voice || uploading || Object.keys(clips).length) resetMedia();
     setScenes(null);
+    setQualityHints([]);
     setTitle("");
     setFallback(false);
     setError("");
@@ -106,6 +113,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
       discard(Object.values(clips).map(clip => clip.uploadId));
       setTitle(result.title || value.split(/\r?\n/)[0].slice(0, 200));
       setScenes(result.scenes);
+      setQualityHints(result.hints ?? []);
       setFallback(result.fallback);
       setClips({});
       setClipProgress({});
@@ -197,6 +205,7 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
           <label htmlFor="own-title">Video title</label>
           <input id="own-title" value={title} maxLength={200} onChange={event => setTitle(event.target.value)} />
         </div>
+        <HintSummary hints={hints} />
         <div className="own-scene-list">
           {scenes.map((scene, index) => {
             const number = index + 1;
@@ -205,9 +214,12 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
             return <div className="field own-scene" key={number}>
               <strong>Scene {number}</strong>
               <p className="field-hint">{scene.narration}</p>
+              <SceneHints hints={hints} scene={number} field="narration" />
               <label htmlFor={`own-keyword-${number}`}>Scene {number} visual keyword</label>
               <input id={`own-keyword-${number}`} value={scene.visual_keyword} maxLength={60} required aria-invalid={!scene.visual_keyword.trim()} aria-describedby={!scene.visual_keyword.trim() ? `own-keyword-error-${number}` : undefined} onChange={event => changeKeyword(index, event.target.value)} />
               {!scene.visual_keyword.trim() && <p id={`own-keyword-error-${number}`} className="error-text">Give scene {number} a visual keyword.</p>}
+              <SceneHints hints={hints} scene={number} field="visual_keyword" />
+              {needsCreatorClip(hints, number) && <p className="creator-clip-tip">You can upload your own clip for this scene below.</p>}
               {clip ? <div className="field-row">
                 <span className="field-hint">{clip.filename}</span>
                 <button type="button" className="text-link" onClick={() => removeClip(number)}>Remove clip from scene {number}</button>

@@ -52,3 +52,43 @@ test("without quick login the landing fetches no seed accounts and explains how 
   expect(screen.queryByRole("button",{name:/quick login|sign in as/i})).not.toBeInTheDocument();
   expect(screen.getByText("AUTH_DEV_QUICKLOGIN_ENABLED=true")).toBeInTheDocument();
 });
+
+function configured(config:{oidc_enabled:boolean;provider_name:string|null},seed?:{accounts:SeedAccount[]}){
+  swrMock.mockImplementation((key:string|null)=>key==="/auth/config"?{data:config}:key?{data:seed}:{});
+}
+
+test("a configured provider shows its sign-in button and hides the setup note",()=>{
+  configured({oidc_enabled:true,provider_name:"Google"});
+  render(<SignedOutLanding quickLoginEnabled={false} onSignedIn={vi.fn()}/>);
+  const link=screen.getByRole("link",{name:"Continue with Google"});
+  expect(link).toHaveAttribute("href","/api/auth/oidc/login");
+  expect(screen.queryByText("AUTH_DEV_QUICKLOGIN_ENABLED=true")).not.toBeInTheDocument();
+});
+
+test("provider sign-in and dev quick login can show together",()=>{
+  configured({oidc_enabled:true,provider_name:"Google"},{accounts});
+  render(<SignedOutLanding quickLoginEnabled onSignedIn={vi.fn()}/>);
+  expect(screen.getByRole("link",{name:"Continue with Google"})).toBeInTheDocument();
+  expect(screen.getByText("or, for local development")).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Continue with local quick login"})).toBeInTheDocument();
+});
+
+test("without a provider the button is hidden",()=>{
+  configured({oidc_enabled:false,provider_name:null});
+  render(<SignedOutLanding quickLoginEnabled={false} onSignedIn={vi.fn()}/>);
+  expect(screen.queryByRole("link",{name:/continue with/i})).not.toBeInTheDocument();
+});
+
+test("the login URL keeps the current page and drops the sign-in result",async()=>{
+  const {providerLoginUrl}=await import("@/components/landing");
+  expect(providerLoginUrl({pathname:"/jobs",search:"?signin=failed&tab=2"})).toBe("/api/auth/oidc/login?return_to=%2Fjobs%3Ftab%3D2");
+  expect(providerLoginUrl({pathname:"/",search:"?signin=cancelled"})).toBe("/api/auth/oidc/login?return_to=%2Fgenerate%2Fvideo");
+});
+
+test("a failed provider sign-in shows a message",()=>{
+  configured({oidc_enabled:true,provider_name:"Google"});
+  window.history.replaceState(null,"","/?signin=failed");
+  render(<SignedOutLanding quickLoginEnabled={false} onSignedIn={vi.fn()}/>);
+  expect(screen.getByRole("alert")).toHaveTextContent("Sign-in didn't complete");
+  window.history.replaceState(null,"","/");
+});

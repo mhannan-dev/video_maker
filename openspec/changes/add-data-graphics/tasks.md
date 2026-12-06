@@ -39,7 +39,7 @@
 
 - [ ] 7.1 Add `graphics: bool = False` to `CreateJob`, store it in options, and pass `--graphics` in `runner.command_for`, including on resume; verify API tests for true, the default, and a non-boolean value returning `422`.
 - [ ] 7.2 Add `GET /api/jobs/{id}/graphics` returning formatted graphics, `[]` without a script, and `404` for unknown jobs; verify API tests for all three cases.
-- [ ] 7.3 Add the New video toggle with its warning, the `graphics` step label, and the "Figures & sources" panel on job detail (shown only for graphics jobs); verify component tests and `npm run build`.
+- [ ] 7.3 Add the Generate Video toggle with its warning, the `graphics` step label, and the "Figures & sources" panel on job detail (shown only for graphics jobs); verify component tests and `npm run build`.
 
 ## 8. Documentation and verification
 

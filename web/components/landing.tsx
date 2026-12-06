@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import {useState} from "react";
+import {useState, useSyncExternalStore} from "react";
 import useSWR from "swr";
 import {api, ActionError} from "@/lib/api";
 import {Icon} from "@/components/shell";
@@ -12,6 +12,27 @@ export type SeedAccount = {
   workspace_name: string;
   description: string;
 };
+
+export type AuthConfig = {oidc_enabled: boolean; provider_name: string | null};
+
+const SIGNIN_MESSAGES: Record<string, string> = {
+  failed: "Sign-in didn't complete. Please try again.",
+  cancelled: "Sign-in was cancelled.",
+  unavailable: "The sign-in provider can't be reached right now. Try again in a moment.",
+};
+
+const noSubscribe = () => () => {};
+const readSearch = () => window.location.search;
+const serverSearch = () => "";
+
+/** Where provider sign-in starts; the backend accepts only a same-site relative return path. */
+export function providerLoginUrl(location: {pathname: string; search: string}) {
+  const params = new URLSearchParams(location.search);
+  params.delete("signin");
+  const query = params.toString();
+  const here = location.pathname + (query ? `?${query}` : "");
+  return `/api/auth/oidc/login?return_to=${encodeURIComponent(here === "/" ? "/generate/video" : here)}`;
+}
 
 const FEATURES = [
   {title: "Original scripts", text: "Written for your topic, in Bangla or English."},
@@ -46,6 +67,12 @@ export function SignedOutLanding({
     api,
     {revalidateOnFocus: false},
   );
+  const {data: config} = useSWR<AuthConfig>("/auth/config", api, {revalidateOnFocus: false});
+  const providerEnabled = config?.oidc_enabled === true;
+  const providerName = config?.provider_name || "your account";
+  // Read after hydration only, so the server and first client render match.
+  const search = useSyncExternalStore(noSubscribe, readSearch, serverSearch);
+  const returned = SIGNIN_MESSAGES[new URLSearchParams(search).get("signin") ?? ""] ?? "";
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const accounts = data?.accounts ?? [];
@@ -109,6 +136,23 @@ export function SignedOutLanding({
         <h2 id="signin-title">Sign in</h2>
         <p className="muted">Sign in to access your workspace and video projects.</p>
 
+        {providerEnabled && (
+          <a
+            className="primary provider-signin"
+            href="/api/auth/oidc/login"
+            onClick={event => {
+              event.preventDefault();
+              setBusyKey("provider");
+              window.location.assign(providerLoginUrl(window.location));
+            }}
+            aria-disabled={busyKey !== null}
+          >
+            {busyKey === "provider" ? "Opening sign-in…" : `Continue with ${providerName}`}
+            <Icon name="arrow" size={16} />
+          </a>
+        )}
+        {providerEnabled && quickLoginEnabled && <p className="signin-divider"><span>or, for local development</span></p>}
+
         {quickLoginEnabled ? (
           <>
             <button
@@ -159,14 +203,14 @@ export function SignedOutLanding({
               development and are never available in production.
             </p>
           </>
-        ) : (
+        ) : providerEnabled ? null : (
           <p className="landing-note">
             Account sign-in isn&apos;t available on this server yet. For local development, set{" "}
             <code>AUTH_DEV_QUICKLOGIN_ENABLED=true</code> in <code>.env</code> and restart{" "}
             <code>.\run.ps1</code>.
           </p>
         )}
-        {message && <p className="error-text" role="alert">{message}</p>}
+        {(message || returned) && <p className="error-text" role="alert">{message || returned}</p>}
       </section>
     </div>
   );

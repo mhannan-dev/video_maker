@@ -211,6 +211,7 @@ def test_env_example_matches_all_settings_fields():
         "OIDC_CLIENT_ID",
         "OIDC_CLIENT_SECRET",
         "OIDC_REDIRECT_URI",
+        "OIDC_PROVIDER_NAME",
         "APP_ENV",
         "WEB_HOST",
         "AUTH_DEV_QUICKLOGIN_ENABLED",
@@ -219,9 +220,16 @@ def test_env_example_matches_all_settings_fields():
         "AUTH_SESSION_TTL_SECONDS",
         "WEB_ORIGINS",
     }
-    assert keys - database_keys - auth_keys == {f.name.upper() for f in fields(Settings)}
+    integration_keys = {
+        "YOUTUBE_CLIENT_ID",
+        "YOUTUBE_CLIENT_SECRET",
+        "YOUTUBE_REDIRECT_URI",
+        "YOUTUBE_TOKEN_ENCRYPTION_KEY",
+    }
+    assert keys - database_keys - auth_keys - integration_keys == {f.name.upper() for f in fields(Settings)}
     assert database_keys <= keys
     assert auth_keys <= keys
+    assert integration_keys <= keys
     assert "AUTH_DEV_QUICKLOGIN_ENABLED=false" in env_example
     assert any(line.strip().startswith("# DATABASE_URL=") for line in env_example.splitlines())
 

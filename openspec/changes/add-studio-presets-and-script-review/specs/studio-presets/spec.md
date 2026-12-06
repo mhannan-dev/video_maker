@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: Presets fill common settings
-The new-video form SHALL offer presets: YouTube Short / Reel, Explainer, Square post and Calm documentary. Choosing one SHALL set canvas, length, effects, subtitles and caption style, and mark that preset as chosen. Every value SHALL stay editable afterwards. A preset SHALL only select values the studio offers: the length SHALL be the closest offered duration, and an unoffered canvas or caption style SHALL be left unchanged.
+The new-video form SHALL offer presets: YouTube Short / Reel, Explainer, Square post and Calm documentary. Choosing one SHALL set canvas, length, effects and caption style, and mark that preset as chosen. Every value SHALL stay editable afterwards. A preset SHALL only select values the studio offers: the length SHALL be the closest offered duration, and an unoffered canvas or caption style SHALL be left unchanged.
 
 #### Scenario: Short preset
 - **WHEN** the creator chooses "YouTube Short / Reel"
-- **THEN** the canvas is vertical, the length is 15 seconds, effects are subtle, subtitles are on with the highlight style, and the preset is marked as chosen
+- **THEN** the canvas is vertical, the length is 15 seconds, effects are subtle, subtitles stay off with the highlight style ready for when they are switched on, and the preset is marked as chosen
 
 #### Scenario: Edited after preset
 - **WHEN** the creator chooses a preset, changes the length to 10 seconds and creates the video
@@ -27,3 +27,10 @@ Resolution, frame rate, stock video search and unmatched scene visuals SHALL be 
 #### Scenario: Opens for a problem
 - **WHEN** intelligent search is the default but is not ready
 - **THEN** the advanced section is open so the setup warning is visible
+
+### Requirement: Presets leave subtitles off
+Presets SHALL NOT switch subtitles on. The caption style a preset chooses SHALL be used when the creator switches subtitles on.
+
+#### Scenario: Subtitles after a preset
+- **WHEN** the creator chooses a preset and then switches subtitles on
+- **THEN** subtitles were off after the preset, and the caption style is the one the preset chose

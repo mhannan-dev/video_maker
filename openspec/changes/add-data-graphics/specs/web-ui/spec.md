@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Data graphics toggle
-The New video form SHALL offer a "Data graphics (beta)" toggle, off by default. Turning it on SHALL show the note "Charts and figures are written by AI. Check them before publishing." and SHALL send `graphics: true` with the job.
+The Generate Video form SHALL offer a "Data graphics (beta)" toggle, off by default. Turning it on SHALL show the note "Charts and figures are written by AI. Check them before publishing." and SHALL send `graphics: true` with the job.
 
 #### Scenario: Toggle on
 - **WHEN** the user turns on Data graphics and creates a video

@@ -32,11 +32,11 @@
 
 - [x] 5.1 Create `web/` with `create-next-app` (TypeScript, App Router, Tailwind, ESLint, npm), add SWR, Vitest + React Testing Library, and Playwright; add `/api/:path*` rewrite to `API_URL` (default `http://127.0.0.1:8000`); update `.gitignore` for `web/node_modules`, `web/.next`; verify `npm run build` and `npm test` succeed
 - [x] 5.2 Implement `lib/types.ts` (mirrors API schemas) and `lib/api.ts` (typed client, 422 → field errors, 409 → action error, network error → `ApiUnreachable`) with unit tests; verify `npm test` passes
-- [x] 5.3 Implement app shell: nav (New video, History, Setup), API-unreachable banner with the start command; component test for the banner; verify `npm test` passes
+- [x] 5.3 Implement app shell: nav (Generate Video, History, Setup), API-unreachable banner with the start command; component test for the banner; verify `npm test` passes
 
 ## 6. Frontend pages (`web-ui`)
 
-- [x] 6.1 New video page: form (topic, duration presets default 15, format, voice from `/api/options`, BGM random/none/files), client validation, server 422 mapping, missing-prerequisite warning from `/api/status`, redirect to job page on success; component tests for empty topic, 422 on `bgm`, and warning display; verify `npm test` passes
+- [x] 6.1 Generate Video page: form (topic, duration presets default 15, format, voice from `/api/options`, BGM random/none/files), client validation, server 422 mapping, missing-prerequisite warning from `/api/status`, redirect to job page on success; component tests for empty topic, 422 on `bgm`, and warning display; verify `npm test` passes
 - [x] 6.2 Job page: status, step list, queue position, polling every 2 s while queued/running, failed step + error + log tail, Cancel (with confirm) / Resume buttons by status; component tests for step rendering and button visibility per status; verify `npm test` passes
 - [x] 6.3 Job page media: video player sized by format, Download button, sources table with provider/author/keyword and external links (`target="_blank" rel="noopener"`); component tests; verify `npm test` passes
 - [x] 6.4 History page: newest-first table (topic/title, duration, format, status, created), status filter, links to job pages, CLI runs marked; component test for filtering; verify `npm test` passes

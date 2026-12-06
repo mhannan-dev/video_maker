@@ -178,6 +178,51 @@ class MediaUsageRecord(Base):
     used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ProductionProjectRecord(Base):
+    __tablename__ = "production_projects"
+    __table_args__ = (Index("ix_production_projects_workspace_updated", "workspace_id", "updated_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    sheet: Mapped[dict] = mapped_column(JSON_VALUE, nullable=False)
+    selected_title: Mapped[str | None] = mapped_column(String(200))
+    checked_items: Mapped[list] = mapped_column(JSON_VALUE, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class YouTubeConnectionRecord(Base):
+    __tablename__ = "youtube_connections"
+
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    channel_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel_title: Mapped[str] = mapped_column(String(255), nullable=False)
+    encrypted_credentials: Mapped[str] = mapped_column(Text, nullable=False)
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class YouTubeOAuthTransactionRecord(Base):
+    __tablename__ = "youtube_oauth_transactions"
+    __table_args__ = (Index("ix_youtube_oauth_transactions_expires", "expires_at"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    session_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 def resolve_database_url(project_root: Path | str | None = None) -> URL:
     root = Path(project_root or PROJECT_ROOT)
     values = {**dotenv_values(root / ".env"), **os.environ}

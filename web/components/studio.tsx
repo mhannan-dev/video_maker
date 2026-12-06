@@ -1,8 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, FieldErrors, subtitleUrl, videoUrl } from "@/lib/api";
-import { STEPS, type Job, type QaReport, type JobStatus, type Source, type StudioOptions, type StatusItem, type StockSearchMode, type EffectsMode, type VisualGenerationMode, type TTSProvider, type LanguageCode, type VideoFormat, type VideoResolution, type FrameRate, type CaptionStyle, type CaptionPosition, type CaptionSize, type CaptionTextColor, type CaptionHighlightColor, type CaptionDefaults } from "@/lib/types";
+import { STEPS, type DraftScriptResult, type Job, type QaReport, type JobStatus, type Source, type StudioOptions, type StatusItem, type StockSearchMode, type EffectsMode, type VisualGenerationMode, type TTSProvider, type LanguageCode, type VideoFormat, type VideoResolution, type FrameRate, type CaptionStyle, type CaptionPosition, type CaptionSize, type CaptionTextColor, type CaptionHighlightColor, type CaptionDefaults, type ScriptHint } from "@/lib/types";
 import { Icon } from "./shell";
 import { AudioLibraryImport, type AudioTrack } from "./audio-library";
 import { CutawayCredit } from "./cutaway-credit";
@@ -131,6 +131,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
   const [presetId, setPresetId] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [draft, setDraft] = useState<CreatorScript | null>(null);
+  const [draftHints, setDraftHints] = useState<ScriptHint[]>([]);
   const [drafting, setDrafting] = useState(false);
   const reviewing = !hasOwnScript && !!draft;
   // Keep the advanced section open whenever it holds a problem the creator must see.
@@ -147,14 +148,16 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
   function changeTopic(value: string) {
     setTopic(value);
     // The draft was written for the old topic.
-    if (draft) setDraft(null);
+    if (draft) { setDraft(null); setDraftHints([]); }
   }
   async function draftScript() {
     if (!trimmedTopic) { setErrors({ topic: "Tell us what your video is about." }); return; }
     if (topicLength > maxTopicLength) { setErrors({ topic: `Keep your topic within ${maxTopicLength} characters.` }); return; }
     setErrors({}); setDrafting(true);
     try {
-      setDraft(await api<CreatorScript>("/scripts/draft", { method: "POST", body: JSON.stringify({ topic: trimmedTopic, duration, language }) }));
+      const result = await api<DraftScriptResult>("/scripts/draft", { method: "POST", body: JSON.stringify({ topic: trimmedTopic, duration, language }) });
+      setDraft({ title: result.title, scenes: result.scenes });
+      setDraftHints(result.hints ?? []);
     } catch (error) {
       if (error instanceof FieldErrors) setErrors({ draft: Object.values(error.fields).join(" ") });
       else setErrors({ draft: error instanceof Error ? error.message : "The script could not be drafted." });
@@ -238,7 +241,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
         <div className="field"><p className="field-title" id="preset-label"><strong>Start from a preset</strong></p><div className="preset-options" role="group" aria-labelledby="preset-label">{STUDIO_PRESETS.map(preset => <button key={preset.id} type="button" className={`example-chip preset-chip${presetId === preset.id ? " chosen" : ""}`} aria-pressed={presetId === preset.id} title={preset.hint} onClick={() => applyPreset(preset)}>{preset.label}</button>)}</div><p className="field-hint">{STUDIO_PRESETS.find(preset => preset.id === presetId)?.hint ?? "Sets canvas, length, effects and captions. You can still change each one."}</p></div>
         <OwnMedia language={language} duration={duration} onChange={setOwnMedia} />
         {!hasOwnScript && <div className="field"><label htmlFor="topic">What&apos;s your video about? <span className="required-dot">*</span></label><textarea id="topic" placeholder="e.g. Why do we dream?" value={topic} onChange={event => changeTopic(event.target.value)} aria-invalid={!!errors.topic} aria-describedby="topic-help topic-error" rows={3} /><div className="field-meta"><span id="topic-help">Say what to cover, who it&apos;s for, and how to end.</span><span className={topicLength > maxTopicLength ? "error-text" : ""}>{topicLength}/{maxTopicLength}</span></div>{errors.topic && <p id="topic-error" className="error-text" role="alert">{errors.topic}</p>}<div className="topic-examples" role="group" aria-label="Example topics"><span>Try an example:</span>{TOPIC_EXAMPLES.map(example => <button key={example.label} type="button" className="example-chip" title={example.text} onClick={() => applyExample(example)}>{example.label}<small>{example.duration}s</small></button>)}</div></div>}
-        {!hasOwnScript && (reviewing && draft ? <ScriptReview draft={draft} onChange={setDraft} onDiscard={() => { setDraft(null); setErrors(current => { const rest = { ...current }; delete rest.draft; return rest; }); }} /> : <div className="field"><button type="button" className="secondary" onClick={draftScript} disabled={drafting || !trimmedTopic}>{drafting ? "Writing your script…" : "Review script first"}</button><p className="field-hint">See and edit the scenes before anything is rendered. Optional: Create video also writes the script for you.</p></div>)}
+        {!hasOwnScript && (reviewing && draft ? <ScriptReview draft={draft} duration={duration} language={language} initialHints={draftHints} onChange={setDraft} onDiscard={() => { setDraft(null); setDraftHints([]); setErrors(current => { const rest = { ...current }; delete rest.draft; return rest; }); }} /> : <div className="field"><button type="button" className="secondary" onClick={draftScript} disabled={drafting || !trimmedTopic}>{drafting ? "Writing your script…" : "Review script first"}</button><p className="field-hint">See and edit the scenes before anything is rendered. Optional: Create video also writes the script for you.</p></div>)}
         {errors.draft && <p className="error-text" role="alert">{errors.draft}</p>}
         {hasOwnScript || reviewing ? <div className="field"><p className="field-title"><strong>Video length</strong></p><p className="field-hint">Set by your {recordingInUse ? "recording" : "script"}.</p></div> : <fieldset className="field"><legend>How long should the video be?</legend><div className="duration-options">{options.duration_presets.map(value => <label key={value} className={duration === value ? "chosen" : ""}><input type="radio" name="duration" value={value} checked={duration === value} onChange={() => setDuration(value)} />{value}<span>sec</span></label>)}</div>{errors.duration && <p className="error-text">{errors.duration}</p>}</fieldset>}
         <fieldset className="field"><legend>Choose your canvas</legend><div className="format-options">{canvasFormats(options.format_presets).map(({value, label, ratio, hint}) => <label key={value} className={format === value ? "chosen" : ""}><input type="radio" name="format" value={value} checked={format === value} onChange={() => setFormat(value)} /><span className={`format-icon ${value}`} /><div><strong>{label}</strong><small>{ratio} · {hint}</small></div><span className="radio-dot" /></label>)}</div></fieldset>
@@ -297,11 +300,27 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null }: {
   </>;
 }
 
-export function HistoryTable({ jobs, compact = false }: { jobs: Job[]; compact?: boolean }) {
+export function HistoryTable({ jobs, compact = false, onRemove }: { jobs: Job[]; compact?: boolean; onRemove?: (jobId: string) => Promise<void> }) {
   const [filter, setFilter] = useState("all");
+  const [removing, setRemoving] = useState<Job | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState("");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (removing && !dialogRef.current?.open) dialogRef.current?.showModal();
+    else if (!removing && dialogRef.current?.open) dialogRef.current.close();
+  }, [removing]);
+  async function confirmRemove() {
+    if (!removing || !onRemove) return;
+    setRemoveBusy(true); setRemoveError("");
+    try { await onRemove(removing.id); setRemoving(null); }
+    catch (error) { setRemoveError(error instanceof Error ? error.message : "Could not remove this project. Please try again."); }
+    finally { setRemoveBusy(false); }
+  }
   const shown = jobs.filter(job => filter === "all" || job.status === filter);
   return <section className="panel"><div className="panel-heading"><div><h2>{compact ? "Your recent projects" : "All projects"} <span className="count-label">{jobs.length}</span></h2>{!compact && <p>Every story you&apos;ve started, all in one place.</p>}</div>{compact ? <Link className="text-link" href="/jobs">View history <Icon name="arrow" size={14} /></Link> : <select className="filter-select" aria-label="Filter by status" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{Object.entries(statusLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select>}</div>
-    {shown.length ? <div className="table-wrap"><table className="history-table"><thead><tr><th>PROJECT</th><th>LANGUAGE</th><th>DURATION</th><th>FORMAT</th><th>STATUS</th><th>CREATED</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{shown.slice(0, compact ? 5 : undefined).map(job => <tr key={job.id}><td><Link className="project-title" href={`/jobs/${job.id}`}><span className="project-thumb"><Icon name="play" size={15} /></span><span>{job.title || job.topic}{job.source === "cli" && <small className="cli-tag">CLI run</small>}</span></Link></td><td>{languageName(job.options.language)}</td><td>{job.options.duration}s</td><td><span className="format-table">{canvasRatio(job.options.format)}</span></td><td><Badge status={job.status} /></td><td className="date-cell">{formatJobDate(job.created_at)}</td><td><Link href={`/jobs/${job.id}`} aria-label={`Open ${job.topic}`}><Icon name="chevron" size={15} /></Link></td></tr>)}</tbody></table></div> : <div className="empty"><div className="empty-icon"><Icon name="play" size={24} /></div><h3>{jobs.length ? "No projects with this status" : "Your first story starts here"}</h3><p>{jobs.length ? "Try another filter to find your projects." : "Create a video above. Your projects will appear here."}</p></div>}
+    {shown.length ? <div className="table-wrap"><table className="history-table"><thead><tr><th>PROJECT</th><th>LANGUAGE</th><th>DURATION</th><th>FORMAT</th><th>STATUS</th><th>CREATED</th><th><span className="sr-only">Open</span></th>{onRemove && !compact && <th><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{shown.slice(0, compact ? 5 : undefined).map(job => { const active = job.status === "queued" || job.status === "running"; return <tr key={job.id}><td><Link className="project-title" href={`/jobs/${job.id}`}><span className="project-thumb"><Icon name="play" size={15} /></span><span>{job.title || job.topic}{job.source === "cli" && <small className="cli-tag">CLI run</small>}</span></Link></td><td>{languageName(job.options.language)}</td><td>{job.options.duration}s</td><td><span className="format-table">{canvasRatio(job.options.format)}</span></td><td><Badge status={job.status} /></td><td className="date-cell">{formatJobDate(job.created_at)}</td><td><Link href={`/jobs/${job.id}`} aria-label={`Open ${job.topic}`}><Icon name="chevron" size={15} /></Link></td>{onRemove && !compact && <td>{active ? <span className="remove-unavailable">Stop job first</span> : <button className="remove-job-button" type="button" onClick={() => { setRemoveError(""); setRemoving(job); }}>Remove</button>}</td>}</tr>; })}</tbody></table></div> : <div className="empty"><div className="empty-icon"><Icon name="play" size={24} /></div><h3>{jobs.length ? "No projects with this status" : "Your first story starts here"}</h3><p>{jobs.length ? "Try another filter to find your projects." : "Create a video above. Your projects will appear here."}</p></div>}
+    {onRemove && !compact && <dialog ref={dialogRef} className="remove-job-dialog" aria-labelledby="remove-job-title" onCancel={event => { event.preventDefault(); if (!removeBusy) setRemoving(null); }}><h2 id="remove-job-title">Remove this project?</h2><p><strong>{removing?.title || removing?.topic}</strong> and its project files will be permanently deleted, including its finished video if it has one.</p>{removeError && <p className="remove-job-error" role="alert">{removeError}</p>}<div className="remove-job-actions"><button className="secondary" type="button" disabled={removeBusy} onClick={() => setRemoving(null)}>Cancel</button><button className="remove-job-confirm" type="button" disabled={removeBusy} onClick={confirmRemove}>{removeBusy ? "Removing…" : "Remove project"}</button></div></dialog>}
   </section>;
 }
 
@@ -324,7 +343,7 @@ export function JobView({ job, sources, onAction, qa }: { job: Job; sources: Sou
   }
   return <><Link className="back-link" href="/jobs">← Back to projects</Link><Intro eyebrow="YOUR VIDEO PROJECT" title={job.title || job.topic} description={`${job.options.voice_recording ? "Length set by your recording" : job.options.custom_script ? "Length set by your script" : `${job.options.duration} second target`} · ${languageName(job.options.language)} · ${canvasRatio(job.options.format)} · ${job.options.resolution || "1080p"} · ${job.options.frame_rate ?? 30} fps · ${job.options.effects_mode === "subtle" ? "Subtle effects" : "Effects off"}${providerLabel} · ${audioMode(job.options)}${job.options.stock_search_mode === "intelligent" ? " · Intelligent stock search" : " · Standard stock search"} · ${captionSummary(job.options)}`}><div className="actions"><Badge status={job.status} />{active ? <button className="danger" disabled={busy} onClick={() => action("cancel")}>Cancel</button> : job.status !== "succeeded" && <button className="primary" disabled={busy || !job.resumable} onClick={() => action("resume")}>Resume<Icon name="arrow" size={15} /></button>}</div></Intro>
     {error && <p className="warning" role="alert">{error}</p>}
-    {!job.resumable && job.status !== "succeeded" && <p className="warning">This CLI run has no saved script to resume. Start a new video with the same topic.</p>}
+    {!job.resumable && job.status !== "succeeded" && <p className="warning">This CLI run has no saved script to resume. Start a Generate Video with the same topic.</p>}
     <section className="panel progress-panel"><div className="panel-heading"><div><h2>{job.status === "succeeded" ? "Your story is ready" : "Bringing your story to life"}</h2><p>{audioMode(job.options)} · {job.status === "queued" ? `In the queue${job.queue_position ? ` · Position ${job.queue_position}` : ""}. Your studio makes one video at a time.` : `${completed} of 5 steps complete`}</p></div><span className="progress-number">{Math.round(completed / 5 * 100)}<small>%</small></span></div><div className="progress-track"><span style={{ width: `${completed / 5 * 100}%` }} /></div><ol className="step-list">{STEPS.map((step, index) => <li key={step} className={`step ${job.steps[step]}`}><span className="step-number">{["done", "skipped"].includes(job.steps[step]) ? <Icon name="check" size={16} /> : index + 1}</span><strong>{stepLabels[step]}</strong><small>{job.steps[step]}</small></li>)}</ol></section>
     {stopped && <div className="warning section-spacer" role="alert"><strong>{job.failed_step ? `Stopped at ${stepLabels[job.failed_step] || job.failed_step}` : job.status === "cancelled" ? "This attempt was cancelled" : "This attempt was interrupted"}</strong><p>{job.error || "Resume to reuse completed steps. The project log below shows where this attempt stopped."}</p></div>}
     {job.status === "succeeded" && <section className="panel section-spacer"><div className="panel-heading"><div><h2>The finished frame</h2><p>Take a moment to watch, then make it yours.</p></div><div className="actions"><a className="secondary" href={videoUrl(job.id, true)} download><Icon name="download" size={15} />Download MP4</a>{job.options.subtitles_enabled && <a className="secondary" href={subtitleUrl(job.id)} download><Icon name="download" size={15} />Download SRT</a>}<CopyCredits jobId={job.id} /></div></div><div className="player-surround"><video aria-label="Finished video" className={`video-player ${job.options.format}`} controls playsInline preload="metadata" src={videoUrl(job.id)} /></div></section>}

@@ -5,6 +5,14 @@ from sqlalchemy.engine import Engine
 from app.db import upgrade_to_head
 
 
+@pytest.fixture(autouse=True)
+def no_provider_sign_in(monkeypatch):
+    """API tests run without OIDC unless a test configures its own mocked provider."""
+    for name in ("OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URI",
+                 "OIDC_PROVIDER_NAME"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def quick_login(monkeypatch):
     monkeypatch.setenv("APP_ENV", "test")

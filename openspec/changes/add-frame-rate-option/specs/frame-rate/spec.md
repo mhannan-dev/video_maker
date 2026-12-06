@@ -68,8 +68,8 @@ A job's frame rate SHALL be stored with its options and returned as `options.fra
 - **WHEN** a signed-in client requests `/api/options` with no `FRAME_RATE` in `.env`
 - **THEN** `frame_rate_presets` lists 24, 25, 30 and 60 with labels, and `defaults.frame_rate` is `30`
 
-### Requirement: Frame rate on the New video form
-The New video form SHALL have a "Frame rate" select, populated from `frame_rate_presets` and initially set to `defaults.frame_rate`. Its hint SHALL say that higher frame rates take longer to render and make larger files. The chosen value SHALL be sent as `frame_rate` when the video is created.
+### Requirement: Frame rate on the Generate Video form
+The Generate Video form SHALL have a "Frame rate" select, populated from `frame_rate_presets` and initially set to `defaults.frame_rate`. Its hint SHALL say that higher frame rates take longer to render and make larger files. The chosen value SHALL be sent as `frame_rate` when the video is created.
 
 #### Scenario: Choose 60 fps
 - **WHEN** the user selects "60 fps" and creates a video

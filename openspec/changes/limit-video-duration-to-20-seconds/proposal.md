@@ -2,7 +2,7 @@
 
 ## Why
 
-The new video form currently offers 30- and 60-second videos, while the product is now targeting clips no longer than 20 seconds. Keeping the limit in the API as well as the form prevents other clients from creating jobs outside that launch scope.
+The Generate Video form currently offers 30- and 60-second videos, while the product is now targeting clips no longer than 20 seconds. Keeping the limit in the API as well as the form prevents other clients from creating jobs outside that launch scope.
 
 ## What Changes
 

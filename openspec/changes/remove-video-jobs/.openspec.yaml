@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-06
+goal: Safely delete a selected stopped job and its generated files from the
+  authenticated workspace.

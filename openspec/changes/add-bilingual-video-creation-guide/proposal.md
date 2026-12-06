@@ -9,7 +9,7 @@ the language of generated videos.
 ## What Changes
 
 - Add a `Video guide` link to the signed-in sidebar that opens a dedicated `/guide` page.
-- Explain the New video flow in mixed English-Bangla wording, retaining exact English labels for
+- Explain the Generate Video flow in mixed English-Bangla wording, retaining exact English labels for
   controls users must find in the interface.
 - Explain that the topic is used to automatically generate the story/voiceover script, narration,
   and stock B-roll, then cover video settings, creating a job, following progress, and finding the

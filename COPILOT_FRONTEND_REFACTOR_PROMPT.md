@@ -37,14 +37,14 @@ Code review and diffs are close to useless, and the upcoming `add-bilingual-lang
 
 1. Run `npm test`, `npm run build`, `npm run lint` and `npx playwright test`. Record each result. If something already fails, record it and continue. Don't fix pre-existing failures unless the fix is pure formatting or typing, and report them.
 2. Capture visual baselines. Add a temporary Playwright script, e.g. `web/e2e/visual-baseline.spec.ts`, that runs against the demo studio (signing in the same way `studio.spec.ts` does) and saves full-page screenshots to `web/test-results/visual-baseline/`:
-   - new video page, landscape and vertical selected
+   - Generate Video page, landscape and vertical selected
    - history page with jobs
    - setup page
    - a running job page
    - a succeeded job page with the video and sources
    - a failed job page with the log open
 
-   Use a fixed viewport of 1440×900 plus one 390×844 mobile shot of the new video page. Disable animations when capturing.
+   Use a fixed viewport of 1440×900 plus one 390×844 mobile shot of the Generate Video page. Disable animations when capturing.
 
 ## Phase 1: Formatting only
 
