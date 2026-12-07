@@ -4,6 +4,7 @@ import math
 from openai import OpenAI
 
 from .languages import resolve
+from .language_prompts import language_rules
 from .workspace import write_json
 
 # Each scene should carry roughly this much narration, so clips are neither
@@ -69,13 +70,7 @@ def compose_script(topic, settings, client=None):
     scene_range = scene_count_range(settings.target_duration)
     low, high = scene_range
     scene_text = f"exactly {low} scene" + ("" if low == 1 else "s") if low == high else f"between {low} and {high} scenes"
-    language_rules = ""
-    if language.code == "bn":
-        language_rules = (
-            " Write natural standard Bangladeshi Bangla (চলিত ভাষা), not Kolkata Bengali or a regional dialect. "
-            "Write numbers in a form that sounds natural when spoken. Keep visual keywords in English, "
-            "and avoid full English sentences unless the topic requires a technical term."
-        )
+    narration_rules = language_rules(language.code)
     messages = [{"role": "system", "content": (
         'Write an original, accurate explainer. Return only JSON with this shape: '
         '{"title":"Title", "scenes":[{"narration":"Spoken text", "visual_keyword":"ocean waves"}]}. '
@@ -86,7 +81,7 @@ def compose_script(topic, settings, client=None):
         'Vary narration length to fit each beat rather than splitting it evenly, when the target duration permits. '
         f'Write narration in {language.prompt_name}, approximately {word_target} words total '
         f'for {settings.target_duration:g} seconds at {language.words_per_minute} spoken words per minute. '
-        f'{language_rules}'
+        f'{narration_rules}'
         f'Use {scene_text}. Give each scene a distinct, concrete, filmable 1–3 word English visual keyword '
         'that depicts its narration beat and works for stock-footage search; avoid generic or repeated keywords. '
         'Each scene must have narration and a visual keyword. Do not include stage directions in narration.')},

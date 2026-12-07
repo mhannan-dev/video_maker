@@ -223,12 +223,11 @@ def run_pipeline(topic, settings, workspace, project_root, resume=False, cleanup
     output_dir = project_root / "output"
     render_options = workspace_fingerprint(settings, workspace)
     if stages is None:
-        broll_stage = (lambda: source_broll(read_json(workspace.script), settings, workspace)
-                       if history is None else
-                       lambda: source_broll(read_json(workspace.script), settings, workspace, history=history))
         stages = {
             "script": lambda: generate_script(topic, settings, workspace),
-            "broll": broll_stage,
+            # One lambda: a conditional between two lambdas once parsed as
+            # `lambda: (call if ... else lambda: call)`, so with history the stage did nothing.
+            "broll": lambda: source_broll(read_json(workspace.script), settings, workspace, history=history),
             "voiceover": lambda: voiceover(read_json(workspace.script), settings, workspace),
             "subtitles": lambda: transcribe(settings, workspace),
             "render": lambda: render_video(read_json(workspace.script), settings, workspace,

@@ -36,11 +36,11 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
 }
 
-export function OwnMedia({ language, duration, onChange }: { language: LanguageCode; duration: number; onChange: (value: OwnMediaValue) => void }) {
-  const [enabled, setEnabled] = useState(false);
-  const [text, setText] = useState("");
-  const [title, setTitle] = useState("");
-  const [scenes, setScenes] = useState<ScriptScene[] | null>(null);
+export function OwnMedia({ language, duration, onChange, initialScript = null, initialText }: { language: LanguageCode; duration: number; onChange: (value: OwnMediaValue) => void; initialScript?: CreatorScript | null; initialText?: string }) {
+  const [enabled, setEnabled] = useState(!!initialScript || !!initialText);
+  const [text, setText] = useState(() => initialText ?? initialScript?.scenes.map(scene => scene.narration).join("\n") ?? "");
+  const [title, setTitle] = useState(initialScript?.title ?? "");
+  const [scenes, setScenes] = useState<ScriptScene[] | null>(initialScript?.scenes ?? null);
   const [qualityHints, setQualityHints] = useState<ScriptHint[]>([]);
   const [fallback, setFallback] = useState(false);
   const [splitting, setSplitting] = useState(false);
@@ -183,9 +183,9 @@ export function OwnMedia({ language, duration, onChange }: { language: LanguageC
     setVoice(null);
   }
 
-  return <details className="field own-media">
+  return <details id="own-media" className="field own-media" open={initialText ? true : undefined}>
     <summary>Your own media</summary>
-    <p className="field-hint">Write your own script, add your voice recording, and give any scene your own clip. Anything you leave out is generated as usual.</p>
+    <p className="field-hint">Write your own script, add your voice recording, and give any scene your own clip. Anything left empty is generated automatically.</p>
     <label className="switch-row" htmlFor="own-script-enabled">
       <input id="own-script-enabled" type="checkbox" role="switch" checked={enabled} onChange={event => toggleEnabled(event.target.checked)} />
       <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>

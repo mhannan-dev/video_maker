@@ -272,6 +272,26 @@ def _tokens(text: str) -> set[str]:
     return values
 
 
+def query_match(query: str, text: str) -> float:
+    """Share (0..1) of the query's words that appear in text, using the library tokenizer."""
+    query_tokens = _tokens(query)
+    if not query_tokens:
+        return 0.0
+    return len(query_tokens & _tokens(text)) / len(query_tokens)
+
+
+def visual_text(visual) -> str:
+    """Searchable text of a candidate: description, page name and library file name.
+
+    The candidate's own keyword is left out because providers echo the query there."""
+    from .broll import page_description
+    library_file = getattr(visual, "library_file", "") or ""
+    return " ".join(part for part in (
+        str(getattr(visual, "description", "") or ""),
+        page_description(getattr(visual, "page_url", "") or ""),
+        Path(library_file).stem if library_file else "") if part)
+
+
 def search_local(query, key, settings):
     query_tokens = _tokens(query)
     if not query_tokens:
@@ -280,7 +300,7 @@ def search_local(query, key, settings):
     ranked = []
     for visual in load_library(settings):
         description = f"{visual.description} {Path(visual.library_file).stem}"
-        score = len(query_tokens & _tokens(description)) / len(query_tokens)
+        score = query_match(query, description)
         if score >= minimum:
             known_license = visual.license_id != "unknown"
             ranked.append((score, known_license, visual.library_file.casefold(), visual))

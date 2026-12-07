@@ -134,7 +134,7 @@ def test_provider_fallback(monkeypatch, pexels_result):
 def test_local_match_precedes_online_video_providers(monkeypatch):
     from pipeline import local_library
     local = clip("local-1", "pexels", "cargo ship port")
-    local.library_file = "free-stock-video/cargo-ship.mp4"
+    local.library_file = "free-stock-video/cargo-ship-port.mp4"  # every query word: a full match
     monkeypatch.setattr(local_library, "search_local", Mock(return_value=[local]))
     pexels = Mock(return_value=[clip("online-1")])
     monkeypatch.setattr(broll, "search_pexels", pexels)
@@ -149,7 +149,7 @@ def test_local_match_precedes_online_video_providers(monkeypatch):
 def test_local_duplicate_is_skipped_and_online_provider_is_used(monkeypatch):
     from pipeline import local_library
     local = clip("local-1", "pexels", "cargo ship port")
-    local.library_file = "free-stock-video/cargo-ship.mp4"
+    local.library_file = "free-stock-video/cargo-ship-port.mp4"  # every query word: a full match
     monkeypatch.setattr(local_library, "search_local", Mock(return_value=[local]))
     online = clip("online-1")
     monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[online]))
@@ -199,7 +199,7 @@ def test_invalid_local_copy_is_marked_unusable_and_online_is_tried(monkeypatch, 
 def test_video_can_mix_local_and_online_footage(monkeypatch, tmp_path):
     from pipeline import local_library
     local = clip("local-1", "pexels", "cargo ship port")
-    local.library_file = "free-stock-video/cargo-ship.mp4"
+    local.library_file = "free-stock-video/cargo-ship-port.mp4"  # every query word: a full match
     monkeypatch.setattr(local_library, "search_local", Mock(side_effect=lambda query, *_:
         [local] if "cargo" in query else []))
     remote = clip("online-1", "pexels", "finance office")
@@ -216,7 +216,7 @@ def test_video_can_mix_local_and_online_footage(monkeypatch, tmp_path):
 
     assert [(record["provider"], record["video_id"]) for record in records] == [
         ("pexels", "local-1"), ("pexels", "online-1")]
-    assert records[0]["library_file"] == "free-stock-video/cargo-ship.mp4"
+    assert records[0]["library_file"] == "free-stock-video/cargo-ship-port.mp4"
 
 
 @pytest.mark.parametrize("pixabay_result", [[], requests.RequestException("unavailable")])
@@ -265,15 +265,15 @@ def test_missing_unsplash_key_is_skipped(monkeypatch):
 
 
 def test_keyword_fallback_and_failure(monkeypatch):
-    search = Mock(side_effect=lambda word, *_: [clip(1)] if word == "ancient" else [])
+    search = Mock(side_effect=lambda word, *_: [clip(1)] if word == "engineering" else [])
     monkeypatch.setattr(broll, "search_pexels", search)
     monkeypatch.setattr(broll, "search_pexels_photos", Mock(return_value=[]))
     settings = Settings(pexels_api_key="p", fallback_photos=False, fallback_cards=False)
     assert broll.source_scene({"visual_keyword":"ancient roman aqueduct engineering"}, 1, settings, set()).video_id == "1"
-    assert [c.args[0] for c in search.call_args_list] == ["ancient roman aqueduct engineering", "ancient"]
+    assert [c.args[0] for c in search.call_args_list] == ["ancient roman aqueduct engineering", "engineering"]
     search.side_effect = None
     search.return_value = []
-    with pytest.raises(RuntimeError, match="scene 3.*ocean waves, ocean, nature"):
+    with pytest.raises(RuntimeError, match="scene 3.*ocean waves, waves, nature"):
         broll.source_scene({"visual_keyword":"ocean waves"}, 3, settings, set())
 
 
@@ -586,18 +586,19 @@ def _coverr_clip(number=9):
                         attribution="required", license_url=broll.COVERR_LICENSE)
 
 
-def test_coverr_is_not_called_when_pexels_succeeds(monkeypatch, tmp_path):
+def test_coverr_competes_and_provider_order_breaks_a_tie(monkeypatch, tmp_path):
     monkeypatch.setattr("pipeline.local_library.search_local", lambda query, key, settings: [])
     monkeypatch.setattr(broll, "search_pexels", Mock(return_value=[clip(1)]))
-    coverr = Mock(side_effect=AssertionError("Coverr should not be called"))
+    coverr = Mock(return_value=[clip(2, "coverr")])
     monkeypatch.setattr(broll, "search_coverr", coverr)
     monkeypatch.setattr(broll, "download", lambda url, path, **kwargs: Path(path).write_bytes(b"video"))
     monkeypatch.setattr(broll, "probe", lambda path: {"streams": [{"codec_type": "video", "width": 1920, "height": 1080}], "format": {"duration": "10"}})
     records = broll.source_broll({"scenes": [{"visual_keyword": "ocean waves"}]},
                                  Settings(pexels_api_key="p", coverr_api_key="c"),
                                  Workspace.create(tmp_path / "temp", "coverr-order"))
+    # Coverr is searched too (improve-stock-footage-relevance); equal matches go to Pexels.
     assert records[0]["provider"] == "pexels"
-    assert coverr.call_count == 0
+    assert coverr.call_count == 1
 
 
 def test_coverr_is_used_after_earlier_video_providers_miss(monkeypatch, tmp_path):

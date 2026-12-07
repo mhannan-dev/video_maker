@@ -28,6 +28,15 @@ class Base(DeclarativeBase):
     pass
 
 
+class AssistantRequestRecord(Base):
+    __tablename__ = "assistant_requests"
+    __table_args__ = (Index("ix_assistant_requests_user_time", "user_hash", "requested_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    requested_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class JobRecord(Base):
     __tablename__ = "jobs"
     __table_args__ = (

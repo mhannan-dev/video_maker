@@ -5,9 +5,10 @@ import {useEffect,useState} from "react";
 import useSWR from "swr";
 import {api,ApiUnreachable,ActionError} from "@/lib/api";
 import {SignedOutLanding} from "@/components/landing";
+import {AssistantPanel} from "@/components/assistant-panel";
 import {ThemeSwitch} from "@/components/theme-switch";
 
-type AuthAccount={user:{email:string|null;display_name:string|null};workspace:{id:string;name:string}};
+type AuthAccount={user:{id?:string;email:string|null;display_name:string|null};workspace:{id:string;name:string}};
 const devQuickLoginEnabled=process.env.NEXT_PUBLIC_DEV_QUICKLOGIN_ENABLED==="true";
 
 export function Icon({name,size=20}:{name:string;size?:number}){
@@ -65,6 +66,6 @@ export function Shell({children}:{children:React.ReactNode}){
       <nav aria-label="Main navigation">{links.map(link=><Link key={link.href} href={link.href} aria-label={link.label} aria-current={isActive(link.href)?"page":undefined} className={`nav-item ${isActive(link.href)?"active":""}`}><Icon name={link.icon}/>{link.label}{link.href==="/generate/video"&&<span className="nav-plus">+</span>}</Link>)}</nav>
       <div className="sidebar-bottom"><div className="local-note"><span className={`status-dot ${error?"offline":""}`}/><div><strong>{error?"Studio disconnected":"Your local studio"}</strong><small>Videos stay on your computer</small></div></div><span className="sidebar-foot">A little idea. A new perspective.</span></div>
     </aside>
-    <div className="studio-main"><header className="topbar"><span>Workspace <span className="crumb-slash">/</span> <strong>{pathname.startsWith("/setup")?"Setup":pathname.startsWith("/guide")?"Video guide":pathname.startsWith("/youtube")?"YouTube Studio":pathname.startsWith("/jobs/")?"Video project":pathname==="/jobs"?"History":"Generate Video"}</strong></span><span className="topbar-actions"><ThemeSwitch/><span className="private-chip"><span className="status-dot"/>Private workspace <button className="sign-out" type="button" disabled={logoutBusy} onClick={logout}>{logoutBusy?"Signing out…":"Sign out"}</button></span></span></header><main className="main-content"><BackendBanner error={error}/>{authMessage&&<p className="error-text" role="alert">{authMessage}</p>}{children}</main></div>
+    <div className="studio-main"><header className="topbar"><span>Workspace <span className="crumb-slash">/</span> <strong>{pathname.startsWith("/setup")?"Setup":pathname.startsWith("/guide")?"Video guide":pathname.startsWith("/youtube")?"YouTube Studio":pathname.startsWith("/jobs/")?"Video project":pathname==="/jobs"?"History":"Generate Video"}</strong></span><span className="topbar-actions"><ThemeSwitch/><AssistantPanel key={`${account.user.id??account.user.email}:${account.workspace.id}`} scope={`${account.user.id??account.user.email}:${account.workspace.id}`}/><span className="private-chip"><span className="status-dot"/>Private workspace <button className="sign-out" type="button" disabled={logoutBusy} onClick={logout}>{logoutBusy?"Signing out…":"Sign out"}</button></span></span></header><main className="main-content"><BackendBanner error={error}/>{authMessage&&<p className="error-text" role="alert">{authMessage}</p>}{children}</main></div>
   </div>;
 }

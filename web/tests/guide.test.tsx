@@ -4,7 +4,7 @@ import {afterEach,beforeEach,expect,test,vi} from "vitest";
 const swrMock=vi.hoisted(()=>vi.fn());
 const route=vi.hoisted(()=>({pathname:"/guide"}));
 vi.mock("swr",()=>({default:swrMock}));
-vi.mock("next/navigation",()=>({usePathname:()=>route.pathname}));
+vi.mock("next/navigation",()=>({usePathname:()=>route.pathname,useRouter:()=>({push:vi.fn()})}));
 
 import {Shell} from "@/components/shell";
 import VideoGuide from "@/app/guide/page";

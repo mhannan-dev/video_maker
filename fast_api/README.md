@@ -1,5 +1,18 @@
 # Pipeline CLI: voiceover and music modes
 
+## Edit & Regenerate
+
+From any completed or stopped video job, choose **Edit & Regenerate** to open a new video form
+preloaded with that job's topic, saved script, and supported render settings. Editing creates a
+separate job through `POST /api/jobs`; the original job and its rendered files remain available.
+Generated scripts reopen in Script Review, while creator-written scripts reopen in Your own media
+with their narration and visual keywords intact. Active queued or running jobs cannot be used as
+regeneration sources.
+
+Voice recordings and scene clips are not copied into the new job. If the source job used either,
+the form explains that those files need to be uploaded again. This keeps each job's private media
+separate and avoids depending on expired upload records.
+
 ## YouTube Studio integration
 
 Install the backend requirements from the repository root:
@@ -538,3 +551,27 @@ How it behaves:
   `/?signin=cancelled` with no session.
 - **Quick login.** Local quick login still works next to it when
   `AUTH_DEV_QUICKLOGIN_ENABLED=true`.
+
+
+## Studio assistant
+
+Open **Assistant** in the signed-in header (Ctrl+/); Escape closes it. The right
+panel helps with hooks, topics and 5–20 second scripts in English or standard
+Bangladeshi Bangla. **Use as topic** fills Generate Video; **Use as my script** on
+script fences opens Your own media. Split the pasted narration into scenes before
+creating the video. Handoffs respect the form's topic and 8,000-character script
+limits and show a notice if text is cut. No handoff text enters the URL.
+
+The existing DEEPSEEK_API_KEY enables the assistant; optional ASSISTANT_MODEL uses
+DEEPSEEK_MODEL when empty. No additional credentials or dependencies are required.
+GET /api/assistant/config is signed-in only. POST /api/assistant/chat requires the
+same session/CSRF protection as video creation and streams delta, done and error
+SSE events. Stop closes the stream. Early provider failures are generic HTTP 502;
+failures after streaming starts are generic error events. An unconfigured key is 503.
+
+Limits: 20 messages, 4,000 characters each, 24,000 total, and 30 chat requests per
+user per ten minutes (429 with Retry-After). A FastAPI migration stores only hashed
+user request timestamps. Chat content is never persisted or logged by the server.
+The browser retains scoped conversation in sessionStorage and visibility in
+localStorage, both with memory fallback. New chat clears that session history.
+The current form's topic, duration and canvas are sent as bounded context.

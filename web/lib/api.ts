@@ -1,4 +1,4 @@
-import type {Job,ProductionProject,ProductionProjectUpdate,ProductionProjectsResult,ProductionSheet,QaReport,UploadKind,UploadRecord,YouTubePrivacy,YouTubeUploadResult} from "./types";
+import type {Job,ProductionProject,ProductionProjectUpdate,ProductionProjectsResult,ProductionSheet,QaReport,RegenerationDraft,UploadKind,UploadRecord,YouTubePrivacy,YouTubeUploadResult} from "./types";
 
 export class ApiUnreachable extends Error {
   constructor(){super("Backend not running — start it with .\\run.ps1"); this.name="ApiUnreachable";}
@@ -37,6 +37,39 @@ const csrfToken=()=>{
   if(typeof document==="undefined")return undefined;
   return document.cookie.split("; ").find(cookie=>cookie.startsWith("vm_csrf="))?.slice("vm_csrf=".length);
 };
+
+export type AssistantMessage={role:"user"|"assistant";content:string};
+export class AssistantError extends ActionError {
+  constructor(message:string,status:number,public retryAfter=0){super(message,status);}
+}
+/** Stream SSE incrementally through the same-origin proxy. Never render upstream HTML. */
+export async function streamAssistant(body:{messages:AssistantMessage[];language:"en"|"bn";context:import("./assistant-store").AssistantContext},signal:AbortSignal,onDelta:(text:string)=>void){
+  const headers=new Headers({"Content-Type":"application/json","Accept":"text/event-stream"});
+  const csrf=csrfToken();if(csrf)headers.set("X-CSRF-Token",decodeURIComponent(csrf));
+  let response:Response;
+  try{response=await fetch("/api/assistant/chat",{method:"POST",headers,body:JSON.stringify(body),signal});}
+  catch(reason){if(signal.aborted)throw reason;throw new AssistantError("Network error. Check your connection and retry.",0);}
+  if(!response.ok){
+    const messages:Record<number,string>={401:"Sign in again to use the assistant.",403:"Your session security token expired. Refresh the page and try again.",429:"Too many requests. Please wait before retrying.",502:"Assistant is temporarily unavailable. Please try again.",503:"Add DEEPSEEK_API_KEY in .env to use the assistant"};
+    throw new AssistantError(messages[response.status]||"Could not send this message. Please try again.",response.status,Number(response.headers.get("Retry-After"))||0);
+  }
+  if(!response.body)throw new AssistantError("The assistant stream was interrupted. Please retry.",502);
+  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",done=false;
+  const parse=(block:string)=>{
+    let event="message";const data:string[]=[];
+    for(const line of block.split("\n")){if(line.startsWith("event:"))event=line.slice(6).trim();if(line.startsWith("data:"))data.push(line.slice(5).trimStart());}
+    if(!data.length)return;
+    const payload=JSON.parse(data.join("\n")) as {text?:string};
+    if(event==="delta"&&typeof payload.text==="string")onDelta(payload.text);
+    if(event==="done")done=true;
+    if(event==="error")throw new AssistantError("Assistant is temporarily unavailable. Please try again.",502);
+  };
+  try{
+    while(true){const chunk=await reader.read();if(chunk.done)break;buffer+=decoder.decode(chunk.value,{stream:true});buffer=buffer.replace(/\r\n/g,"\n");let end;while((end=buffer.indexOf("\n\n"))>=0){parse(buffer.slice(0,end));buffer=buffer.slice(end+2);}if(done)break;}
+    if(!done)throw new AssistantError("The assistant stream was interrupted. Please retry.",502);
+  }catch(reason){if(reason instanceof AssistantError||signal.aborted)throw reason;throw new AssistantError("The assistant stream was interrupted. Please retry.",502);}
+  finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+}
 /** Upload one raw file to the staging area, reporting progress as a percentage. */
 export function uploadFile(kind:UploadKind,file:File,onProgress?:(percent:number)=>void):Promise<UploadRecord>{
   return new Promise((resolve,reject)=>{
@@ -122,6 +155,7 @@ export const activeRefresh=(value?:Job|Job[])=>{
   const jobs=value?(Array.isArray(value)?value:[value]):[];
   return jobs.some(job=>job.status==="queued"||job.status==="running")?2000:0;
 };
+export const regenerationDraft=(jobId:string)=>api<RegenerationDraft>(`/jobs/${encodeURIComponent(jobId)}/regeneration`);
 export const videoUrl=(id:string,download=false)=>`/api/jobs/${encodeURIComponent(id)}/video${download?"?download=1":""}`;
 export const subtitleUrl=(id:string)=>`/api/jobs/${encodeURIComponent(id)}/subtitles`;
 /** The job's quality report, or null when it has none (404). */

@@ -219,6 +219,7 @@ class Settings:
     replicate_timeout_seconds: int = 900
     ai_max_scenes: int = 3
     deepseek_model: str = "deepseek-chat"
+    assistant_model: str = ""
     tts_provider: str = "edge"
     tts_fallback_providers: tuple[str, ...] = ("coqui", "piper")
     tts_voice: str = ""

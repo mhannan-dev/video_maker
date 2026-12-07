@@ -23,13 +23,14 @@ from .jobs import JobStore, public_licence, scrub
 from .runner import JobRunner
 from .options import OptionService, bgm_files
 from dataclasses import replace
-from .schemas import (CreateJob, DraftScript, ProductionProjectUpdate, ProductionSheet,
+from .schemas import (CreateJob, CreatorScript, DraftScript, ProductionProjectUpdate, ProductionSheet,
                       QuickLogin, ScriptQualityCheck, SplitScript)
 from pipeline.script_gen import compose_script, scene_count_range, split_script
 from pipeline.script_hints import evaluate_script
 from .audio_library import ImportTrack, import_track, track_info, MAX_REQUEST_BYTES
 from .uploads import (UploadError, UploadStore, creator_media, media_options, prepare_workspace,
                       public as public_upload)
+from pipeline.custom_media import load_manifest
 from pydantic import ValidationError
 from .db import ProductionProjectRecord, make_engine, upgrade_to_head, wait_for_database
 from .auth import (
@@ -114,7 +115,7 @@ def configure_api_logging(project_root: Path, log_dir: Path | None = None):
     logging.getLogger().setLevel(getattr(logging, logging_settings.log_level))
 
 
-def create_app(project_root=None, runner_cmd=None, engine=None, retention_interval_seconds=86400):
+def create_app(project_root=None, runner_cmd=None, engine=None, retention_interval_seconds=86400, assistant_client=None):
     root = Path(project_root or PROJECT_ROOT).resolve()
     auth_settings = AuthSettings.load(root)
     oidc_settings = OIDCSettings.load(root)
@@ -215,6 +216,9 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
         ):
             raise HTTPException(403, "CSRF validation failed")
         return context
+
+    from .assistant import install_assistant
+    install_assistant(application, current_auth, require_csrf, lambda: options.settings(), assistant_client)
 
     def youtube_enabled():
         if youtube_settings is None:
@@ -875,6 +879,66 @@ def create_app(project_root=None, runner_cmd=None, engine=None, retention_interv
     @application.get("/api/jobs/{job_id}")
     def get_job(job_id: str, context: AuthContext = Depends(current_auth)):
         return public(job_or_404(job_id, context.workspace_id), with_log=True)
+
+    @application.get("/api/jobs/{job_id}/regeneration")
+    def get_regeneration_draft(job_id: str, context: AuthContext = Depends(current_auth)):
+        job = job_or_404(job_id, context.workspace_id)
+        if job.status in {"queued", "running"}:
+            raise HTTPException(409, "Wait for this video job to finish or stop before editing it")
+        try:
+            workspace = store.workspace(job_id)
+        except (KeyError, OSError):
+            raise HTTPException(404, "Job not found") from None
+
+        script = None
+        try:
+            stored_script = read_json(workspace.script)
+            if isinstance(stored_script, dict):
+                clean_script = {
+                    "title": stored_script.get("title"),
+                    "scenes": [
+                        {"narration": scene.get("narration"), "visual_keyword": scene.get("visual_keyword")}
+                        for scene in stored_script.get("scenes", [])
+                        if isinstance(scene, dict)
+                    ],
+                }
+                script = CreatorScript.model_validate(clean_script).model_dump()
+        except (OSError, ValueError, TypeError, AttributeError):
+            if job.options.get("custom_script"):
+                raise HTTPException(409, "This project's saved script is unavailable; create a new video instead") from None
+            script = None
+        if job.options.get("custom_script") and script is None:
+            raise HTTPException(409, "This project's saved script is unavailable; create a new video instead")
+
+        try:
+            manifest = load_manifest(workspace)
+        except (OSError, ValueError, TypeError, AttributeError):
+            if job.options.get("voice_recording") or job.options.get("user_clip_count"):
+                raise HTTPException(409, "This project's saved creator media is unavailable") from None
+            manifest = None
+        creator_media_summary = {
+            "voice_recording": bool((manifest or {}).get("voice")) or bool(job.options.get("voice_recording")),
+            "scene_clips": sorted(clip["scene"] for clip in (manifest or {}).get("clips", [])
+                                  if isinstance(clip, dict) and isinstance(clip.get("scene"), int)),
+            "scene_clip_count": len((manifest or {}).get("clips", [])) or int(job.options.get("user_clip_count", 0) or 0),
+        }
+
+        editable_options = (
+            "duration", "format", "resolution", "frame_rate", "language", "voice",
+            "voiceover_enabled", "subtitles_enabled", "subtitle_style", "subtitle_position",
+            "subtitle_size", "subtitle_color", "subtitle_highlight_color", "subtitle_words",
+            "burn_subtitles", "bgm", "tts_provider", "stock_search_mode",
+            "visual_generation_mode", "effects_mode", "frame_fit",
+        )
+        options_draft = {key: job.options[key] for key in editable_options if key in job.options}
+        return {
+            "source_job_id": job.id,
+            "topic": job.topic,
+            "options": scrub(options_draft),
+            "script": scrub(script),
+            "script_mode": "creator" if job.options.get("custom_script") else "review" if script else "none",
+            "custom_media": creator_media_summary,
+        }
 
     @application.delete("/api/jobs/{job_id}", status_code=204)
     def delete_job(job_id: str, context: AuthContext = Depends(require_csrf)):

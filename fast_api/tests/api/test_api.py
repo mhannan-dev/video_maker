@@ -293,6 +293,106 @@ def test_create_read_sources_video_ranges_and_actions(client):
     assert client.post(prefix + "/cancel").status_code == 409
 
 
+def _regeneration_job(client, *, status="succeeded", options=None, script=None, media=None):
+    workspace_id = client.get("/api/auth/me").json()["workspace"]["id"]
+    job = client.app.state.store.create(
+        "Original topic", {"duration":15, "format":"vertical", "resolution":"1080p",
+                           "frame_rate":30, "language":"en", "voice":"en-US-AriaNeural",
+                           "voiceover_enabled":True, "subtitles_enabled":True, "subtitle_style":"box",
+                           "subtitle_position":"top", "subtitle_size":"large", "subtitle_color":"yellow",
+                           "subtitle_highlight_color":"cyan", "subtitle_words":4, "burn_subtitles":False,
+                           "bgm":"none", "tts_provider":"edge", "stock_search_mode":"standard",
+                           "visual_generation_mode":"off", "effects_mode":"subtle", "frame_fit":"crop",
+                           **(options or {})},
+        workspace_id=workspace_id,
+    )
+    job.status = status
+    client.app.state.store.save(job, workspace_id=workspace_id)
+    workspace = client.app.state.store.workspace(job.id)
+    if script is not None:
+        workspace.script.write_text(json.dumps(script), encoding="utf-8")
+    if media is not None:
+        uploads = workspace.path("uploads")
+        uploads.mkdir(exist_ok=True)
+        if media.get("voice"):
+            (uploads / "voice.mp3").write_bytes(b"voice")
+        for number, _clip in enumerate(media.get("clips", []), 1):
+            (uploads / f"clip-{number}.mp4").write_bytes(b"clip")
+        manifest = {
+            "version":1,
+            "voice":{"file":"uploads/voice.mp3", "upload_id":"voice-upload"} if media.get("voice") else None,
+            "clips":[{"scene":clip["scene"], "file":f"uploads/clip-{index}.mp4",
+                      "keep_audio":clip.get("keep_audio", False)}
+                     for index, clip in enumerate(media.get("clips", []), 1)],
+        }
+        workspace.path("custom_media.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return job
+
+
+def test_regeneration_draft_returns_safe_saved_inputs_and_custom_media_summary(client):
+    script = {"title":"An edited story", "scenes":[
+        {"narration":"A short opening.", "visual_keyword":"busy harbor"},
+        {"narration":"The goods arrive.", "visual_keyword":"cargo warehouse"},
+    ]}
+    job = _regeneration_job(
+        client,
+        options={"custom_script":True, "voice_recording":True, "user_clip_count":1},
+        script=script,
+        media={"voice":True, "clips":[{"scene":2, "keep_audio":True}]},
+    )
+    headers = dict(client.headers)
+    client.headers.pop("X-CSRF-Token", None)
+    response = client.get(f"/api/jobs/{job.id}/regeneration")
+    client.headers.update(headers)
+
+    assert response.status_code == 200
+    draft = response.json()
+    assert draft["source_job_id"] == job.id and draft["topic"] == "Original topic"
+    assert draft["options"] == {
+        "duration":15, "format":"vertical", "resolution":"1080p", "frame_rate":30,
+        "language":"en", "voice":"en-US-AriaNeural", "voiceover_enabled":True,
+        "subtitles_enabled":True, "subtitle_style":"box", "subtitle_position":"top",
+        "subtitle_size":"large", "subtitle_color":"yellow", "subtitle_highlight_color":"cyan",
+        "subtitle_words":4, "burn_subtitles":False, "bgm":"none", "tts_provider":"edge",
+        "stock_search_mode":"standard", "visual_generation_mode":"off", "effects_mode":"subtle",
+        "frame_fit":"crop",
+    }
+    assert draft["script"] == script
+    assert draft["custom_media"] == {"voice_recording":True, "scene_clips":[2], "scene_clip_count":1}
+    assert "assets" not in response.text and "uploads/" not in response.text
+
+
+def test_regeneration_draft_uses_null_script_when_old_job_has_no_script(client):
+    job = _regeneration_job(client)
+    assert client.get(f"/api/jobs/{job.id}/regeneration").json()["script"] is None
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_active_job_cannot_be_used_for_regeneration(client, status):
+    job = _regeneration_job(client, status=status)
+    response = client.get(f"/api/jobs/{job.id}/regeneration")
+    assert response.status_code == 409
+    assert "finish or stop" in response.json()["detail"]
+
+
+def test_regeneration_draft_hides_unknown_and_foreign_jobs(client):
+    job = _regeneration_job(client)
+    assert client.get("/api/jobs/unknown-job/regeneration").status_code == 404
+
+    switched = client.post("/api/auth/dev/quick-login", json={"account":"tenant-b"},
+                           headers={"Origin":"http://localhost:3000"})
+    assert switched.status_code == 200
+    assert client.get(f"/api/jobs/{job.id}/regeneration").status_code == 404
+
+
+def test_creator_script_job_without_valid_saved_script_is_conflict(client):
+    job = _regeneration_job(client, options={"custom_script":True})
+    client.app.state.store.workspace(job.id).script.write_text("not-json", encoding="utf-8")
+    response = client.get(f"/api/jobs/{job.id}/regeneration")
+    assert response.status_code == 409
+    assert "saved script is unavailable" in response.json()["detail"]
+
+
 def test_visual_generation_mode_and_source_metadata_are_persisted(client):
     client.app.state.runner.enqueue = lambda job: None
     created = client.post("/api/jobs", json={"topic":"Rare subject", "bgm":"none",
@@ -662,6 +762,7 @@ def test_options_list_frame_rate_presets_and_install_default(client, tmp_path):
         {"value":60,"label":"60 fps · Smooth motion"},
     ]
     assert options["defaults"]["frame_rate"] == 30
+    assert options["defaults"]["frame_fit"] == "auto"
     (tmp_path / ".env").write_text("FRAME_RATE=25\n", encoding="utf-8")
     assert client.get("/api/options").json()["defaults"]["frame_rate"] == 25
 

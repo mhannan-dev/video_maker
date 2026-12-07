@@ -206,10 +206,14 @@ def intelligent_candidates(scene, index, settings, workspace, used, previous=Non
                 local_pool.setdefault(identity, clip)
         if len(local_pool) >= settings.stock_max_candidates:
             break
-    # Local hits are ranked first and online video search is deferred until every
-    # matching local candidate has failed validation in the caller.
+    # A local clip that fully matches a planned query keeps online search off (the
+    # creator's library is preferred). A partial local match competes with online
+    # candidates in one ranking instead of hiding them.
+    from .local_library import query_match, visual_text
     clips = list(local_pool.values())
-    if not clips:
+    full_local = any(query_match(query, visual_text(clip)) >= 1.0
+                     for clip in clips for query in plan["queries"])
+    if not full_local:
         online_pool = {}
         for query in plan["queries"]:
             batches = []
@@ -233,7 +237,7 @@ def intelligent_candidates(scene, index, settings, workspace, used, previous=Non
                             online_pool.setdefault(identity, clip)
             if len(online_pool) >= settings.stock_max_candidates:
                 break
-        clips = list(online_pool.values())
+        clips = [*clips, *(clip for identity, clip in online_pool.items() if identity not in local_pool)]
     if not clips:
         # Photos are a last resort: never let them outrank an available video.
         photos = {}

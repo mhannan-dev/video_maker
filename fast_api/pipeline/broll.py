@@ -574,17 +574,107 @@ def _scene_providers(settings, kind):
                       (None, "archive", search_archive_photos)))
 
 
+FILLER_WORDS = frozenset({"footage", "video", "videos", "clip", "clips", "shot", "shots", "close", "up",
+                          "closeup", "close-up", "slow", "motion", "slowmo", "background", "backgrounds",
+                          "broll", "b-roll", "stock", "4k", "hd", "1080p", "720p", "scene", "photo", "image"})
+ASPECT_FIT = 0.75
+
+
+def head_word(keyword):
+    """The keyword's main noun: its last word after trailing filler words are dropped.
+
+    English visual keywords put the head noun last ("chemical ripened mango" -> "mango")."""
+    words = re.findall(r"[^\W_]+(?:-[^\W_]+)*", str(keyword or ""), flags=re.UNICODE)
+    while len(words) > 1 and words[-1].casefold() in FILLER_WORDS:
+        words.pop()
+    return words[-1] if words else str(keyword or "").strip()
+
+
+def _aspect_fits(visual, settings):
+    width, height = settings.resolution
+    try:
+        ratio = float(visual.width) / float(visual.height)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return False
+    target = width / height
+    return ratio > 0 and min(ratio / target, target / ratio) >= ASPECT_FIT
+
+
+def _eligible(visual, kind, used, unusable, dedupe, rejected):
+    """Apply the licence, kind and reuse rules to one candidate; True when it may be chosen."""
+    if not licences.allowed_clip(visual):
+        return False
+    if visual.kind == "video" and kind == "photo" and visual.provider != "unsplash":
+        visual.kind = "photo"
+    licences.ensure(visual)
+    identity = (visual.provider, visual.video_id)
+    if identity in unusable:
+        return False
+    last_used = dedupe.identity_last_used(*identity) if dedupe is not None else None
+    if identity in used or last_used is not None:
+        if dedupe is not None:
+            dedupe_module.remember_rejected(rejected, visual, last_used)
+        return False
+    return True
+
+
+def _best_for_step(kind, query, index, settings, used, unusable, dedupe, rejected):
+    """Choose the most relevant eligible candidate for one search step, or None.
+
+    Group 1 (local library and keyed providers) competes on query match; a full local
+    match is taken without any online call. Group 2 (Commons, Archive) runs only when
+    group 1 has no eligible candidate, and stops at the first of them that answers."""
+    from .local_library import search_local, query_match, visual_text
+    public_searches = (search_commons, search_archive, search_commons_photos, search_archive_photos)
+    groups = ([], [])
+    for credential, search in _scene_providers(settings, kind):
+        public = search in public_searches
+        if not credential and not public and not (search is search_local and kind == "video"):
+            continue
+        groups[1 if public else 0].append((credential, search))
+    for group in groups:
+        pool = []
+        for order, (credential, search) in enumerate(group):
+            try:
+                candidates = search(query, credential, settings)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                provider_name = {search_commons: "Wikimedia Commons", search_archive: "Internet Archive",
+                    search_commons_photos: "Wikimedia Commons", search_archive_photos: "Internet Archive"}.get(
+                        search, "configured provider")
+                logger.warning("Stock %s search failed for scene %s (%s)", kind, index, provider_name)
+                continue
+            for position, visual in enumerate(candidates):
+                if not _eligible(visual, kind, used, unusable, dedupe, rejected):
+                    continue
+                match = query_match(query, visual_text(visual))
+                if search is search_local and match >= 1.0:
+                    logger.info("Scene %s: local footage fully matches %r; using %s", index, query,
+                                visual.library_file or visual.video_id)
+                    return visual
+                pool.append((-round(match, 3), not _aspect_fits(visual, settings), order, position, visual))
+            if pool and group is groups[1]:
+                # Commons and Archive stay sequential, as before: the first with an
+                # eligible candidate answers, so the slow keyless archives are not all called.
+                break
+        if pool:
+            best = min(pool, key=lambda item: item[:4])
+            visual = best[4]
+            logger.info("Scene %s: chose %s %s for %r (match %d%%, %d candidates)", index,
+                        visual.provider, visual.video_id, query, round(-best[0] * 100), len(pool))
+            return visual
+    return None
+
+
 def source_scene(scene, index, settings, used, unusable=frozenset(), include_card=True,
                  dedupe=None, rejected=None):
-    from .local_library import search_local
     keyword = scene["visual_keyword"].strip()
-    first_word = keyword.split()[0] if keyword.split() else keyword
+    broader = head_word(keyword)
     tiers = [("video", keyword)]
     if settings.fallback_photos:
         tiers.append(("photo", keyword))
-    tiers.append(("video", first_word))
+    tiers.append(("video", broader))
     if settings.fallback_photos:
-        tiers.append(("photo", first_word))
+        tiers.append(("photo", broader))
     if not settings.fallback_cards:
         tiers.append(("video", settings.fallback_keyword))
         if settings.fallback_photos:
@@ -598,39 +688,12 @@ def source_scene(scene, index, settings, used, unusable=frozenset(), include_car
             continue
         seen.add(key)
         tried.append(query)
-        providers = _scene_providers(settings, kind)
-        for credential, video_search in providers:
-            if not credential and video_search not in (search_commons, search_archive,
-                                                        search_local if kind == "video" else None,
-                                                        search_commons_photos, search_archive_photos):
-                continue
-            try:
-                candidates = video_search(query, credential, settings)
-            except (requests.RequestException, ValueError, KeyError, TypeError):
-                provider_name = {search_commons: "Wikimedia Commons", search_archive: "Internet Archive",
-                    search_commons_photos: "Wikimedia Commons", search_archive_photos: "Internet Archive"}.get(
-                        video_search, "configured provider")
-                logger.warning("Stock %s search failed for scene %s (%s)", kind, index, provider_name)
-                continue
-            for visual in candidates:
-                if not licences.allowed_clip(visual):
-                    continue
-                if visual.kind == "video" and kind == "photo" and visual.provider != "unsplash":
-                    visual.kind = "photo"
-                licences.ensure(visual)
-                identity = (visual.provider, visual.video_id)
-                if identity in unusable:
-                    continue
-                last_used = (dedupe.identity_last_used(*identity)
-                             if dedupe is not None else None)
-                if identity in used or last_used is not None:
-                    if dedupe is not None:
-                        dedupe_module.remember_rejected(rejected, visual, last_used)
-                    continue
-                if visual.provider in {"unsplash", "wikimedia", "archive"} and visual.kind == "photo":
-                    logger.info("Scene %s: no earlier video/photo result for %r; using a %s photo",
-                                index, keyword, visual.provider)
-                return visual
+        visual = _best_for_step(kind, query, index, settings, used, unusable, dedupe, rejected)
+        if visual is not None:
+            if visual.provider in {"unsplash", "wikimedia", "archive"} and visual.kind == "photo":
+                logger.info("Scene %s: no earlier video/photo result for %r; using a %s photo",
+                            index, keyword, visual.provider)
+            return visual
 
     if dedupe is not None:
         visual = dedupe_module.last_resort(rejected, unusable)

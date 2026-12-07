@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-06
+goal: Keep the original job and output intact while making its saved script and
+  settings reusable for a new render.

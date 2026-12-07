@@ -78,9 +78,24 @@
     ".next-playwright-e2e-9416/types/**/*.ts",
     ".next-playwright-e2e-9416/dev/types/**/*.ts",
     ".next-playwright-e2e-19764/types/**/*.ts",
-    ".next-playwright-e2e-19764/dev/types/**/*.ts"
+    ".next-playwright-e2e-19764/dev/types/**/*.ts",
+    ".next-playwright-e2e-16056/types/**/*.ts",
+    ".next-playwright-e2e-16056/dev/types/**/*.ts",
+    ".next-assistant-e2e/types/**/*.ts",
+    ".next-assistant-e2e/dev/types/**/*.ts",
+    ".next-playwright-e2e-19884/types/**/*.ts",
+    ".next-playwright-e2e-19884/dev/types/**/*.ts",
+    ".next-playwright-e2e-26812/types/**/*.ts",
+    ".next-playwright-e2e-26812/dev/types/**/*.ts",
+    ".next-playwright-e2e-26656/types/**/*.ts",
+    ".next-playwright-e2e-26656/dev/types/**/*.ts",
+    ".next-playwright-e2e-6684/types/**/*.ts",
+    ".next-playwright-e2e-6684/dev/types/**/*.ts",
+    ".next-playwright-e2e-27344/types/**/*.ts",
+    ".next-playwright-e2e-27344/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    ".next-playwright-e2e-*/**"
   ]
 }

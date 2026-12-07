@@ -3,15 +3,27 @@ import {afterEach,expect,test,vi} from "vitest";
 import {NewVideoForm,JobView} from "@/components/studio";
 import type {Job,StudioOptions,UploadRecord} from "@/lib/types";
 import * as client from "@/lib/api";
+import {clearAssistantBridge,transferAssistantText} from "@/lib/assistant-store";
 
-const options:StudioOptions={languages:[{code:"bn",name:"Bangla"},{code:"en",name:"English"}],default_language:"bn",elevenlabs_models:[{model_id:"eleven_multilingual_v2",can_do_text_to_speech:true,languages:["bn","en"],supports_language_code:false}],elevenlabs_model_defaults:{bn:"eleven_multilingual_v2",en:"eleven_multilingual_v2"},bgm_files:["music.mp3"],duration_presets:[10,15,20,30,60],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],format_presets:[{value:"landscape",label:"Landscape",ratio:"16:9",hint:"YouTube & more"},{value:"vertical",label:"Vertical",ratio:"9:16",hint:"Shorts & Reels"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:60,format:"landscape",resolution:"1080p",frame_rate:30,voice:"bn-BD-NabanitaNeural",language:"bn",bgm:"random"},fake_mode:false,
+const options:StudioOptions={languages:[{code:"bn",name:"Bangla"},{code:"en",name:"English"}],default_language:"bn",elevenlabs_models:[{model_id:"eleven_multilingual_v2",can_do_text_to_speech:true,languages:["bn","en"],supports_language_code:false}],elevenlabs_model_defaults:{bn:"eleven_multilingual_v2",en:"eleven_multilingual_v2"},bgm_files:["music.mp3"],duration_presets:[10,15,20],resolution_presets:[{value:"720p",label:"HD · 720p"},{value:"1080p",label:"Full HD · 1080p"},{value:"1440p",label:"2K · 1440p"}],format_presets:[{value:"landscape",label:"Landscape",ratio:"16:9",hint:"YouTube & more"},{value:"vertical",label:"Vertical",ratio:"9:16",hint:"Shorts & Reels"}],frame_rate_presets:[{value:24,label:"24 fps · Cinematic"},{value:30,label:"30 fps · Standard"},{value:60,label:"60 fps · Smooth motion"}],defaults:{duration:15,format:"landscape",resolution:"1080p",frame_rate:30,voice:"bn-BD-NabanitaNeural",language:"bn",bgm:"random"},fake_mode:false,
   tts_providers:[{id:"edge",label:"Microsoft Edge TTS",configured:true,default_voice:"bn-BD-NabanitaNeural",default_voices:{bn:"bn-BD-NabanitaNeural",en:"en-US-AriaNeural"},voices:[{provider:"edge",voice_id:"bn-BD-NabanitaNeural",label:"Nabanita",locale:"bn-BD",languages:["bn"],gender:"Female",models:[]},{provider:"edge",voice_id:"en-US-AriaNeural",label:"Aria",locale:"en-US",languages:["en"],gender:"Female",models:[]}]},{id:"elevenlabs",label:"ElevenLabs",configured:true,default_voice:"george-id",default_voices:{bn:"george-id",en:"george-id"},voices:[{provider:"elevenlabs",voice_id:"george-id",label:"George",locale:"",languages:["multilingual"],gender:"Male",models:[]}]}]};
 const base:Job={id:"20261201-153000_test",topic:"Test video",title:null,options:{duration:15,format:"vertical",voice:"en-US-AriaNeural",language:"en",bgm:"none"},status:"running",steps:{script:"done",broll:"done",voiceover:"running",subtitles:"pending",render:"pending"},attempts:[],error:null,failed_step:null,output_file:null,created_at:"2026-12-01T10:00:00Z",updated_at:"2026-12-01T10:00:00Z",source:"ui",resumable:true,queue_position:null,log:[]};
 const splitResult={title:"My title",scenes:[{narration:"First line.",visual_keyword:"sea"},{narration:"Second line.",visual_keyword:"boat"}],fallback:true,hints:[]};
 const clipRecord:UploadRecord={id:"c".repeat(32),kind:"clip",filename:"product.mp4",size_bytes:3,duration:2,width:1280,height:720,has_audio:true,created_at:"2026-12-05T10:00:00Z",used_by_job:null};
 const voiceRecord:UploadRecord={id:"d".repeat(32),kind:"voice",filename:"voice.mp3",size_bytes:3,duration:8,width:null,height:null,has_audio:true,created_at:"2026-12-05T10:00:00Z",used_by_job:null};
 
-afterEach(()=>vi.restoreAllMocks());
+afterEach(()=>{vi.restoreAllMocks();clearAssistantBridge();});
+
+test("assistant topic and own-script handoffs fill the form and report truncation",async()=>{
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  act(()=>transferAssistantText({kind:"topic",text:"x".repeat(1000)}));
+  await waitFor(()=>expect(screen.getByLabelText(/What's your video about/)).toHaveValue("x".repeat(600)));
+  expect(screen.getByText(/Assistant text was cut to 600/)).toBeInTheDocument();
+  act(()=>transferAssistantText({kind:"script",text:"ক".repeat(8001)}));
+  await waitFor(()=>expect(screen.getByLabelText("Your script")).toHaveValue("ক".repeat(8000)));
+  expect(screen.getByText(/Assistant text was cut to 8,000/)).toBeInTheDocument();
+  expect(screen.getByText("Your own media").closest("details")).toHaveAttribute("open");
+});
 
 function chooseOwnScript(text="First line. Second line."){
   fireEvent.click(screen.getByRole("switch",{name:/Write your own script/}));

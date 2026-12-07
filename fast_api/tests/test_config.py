@@ -231,6 +231,7 @@ def test_env_example_matches_all_settings_fields():
     assert auth_keys <= keys
     assert integration_keys <= keys
     assert "AUTH_DEV_QUICKLOGIN_ENABLED=false" in env_example
+    assert "ASSISTANT_MODEL=" in env_example
     assert any(line.strip().startswith("# DATABASE_URL=") for line in env_example.splitlines())
 
 

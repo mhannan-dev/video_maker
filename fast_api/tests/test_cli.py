@@ -399,13 +399,42 @@ def test_new_run_stage_order_and_main_shim(monkeypatch, tmp_path, capsys):
         output_dir.mkdir()
         ws.output_path(output_dir).touch()
     monkeypatch.setattr(cli, "generate_script", generate)
-    monkeypatch.setattr(cli, "source_broll", lambda *a: order.append("broll"))
+    monkeypatch.setattr(cli, "source_broll", lambda *a, **k: order.append("broll"))
     monkeypatch.setattr(cli, "voiceover", lambda *a: order.append("voiceover"))
     monkeypatch.setattr(cli, "transcribe", lambda *a: order.append("subtitles"))
     monkeypatch.setattr(cli, "render_video", render)
     assert cli.main(["topic"], project_root=tmp_path) == 0
     assert order == list(cli.STEPS)
     assert "_title.mp4" in capsys.readouterr().out
+
+
+def test_broll_runs_and_gets_the_history_when_history_is_given(monkeypatch, tmp_path):
+    """Regression: with --history (every API job after the first) the broll stage once
+    returned a lambda instead of calling source_broll, so no footage was sourced and the
+    render failed with "No valid source record for scene 1"."""
+    monkeypatch.setattr(cli, "preflight", lambda *a: None)
+    script = {"title": "Title", "scenes": [{"narration": "one", "visual_keyword": "ocean"}]}
+    monkeypatch.setattr(cli, "generate_script", lambda topic, settings, ws: write_json(ws.script, script))
+    seen = {}
+
+    def broll(script, settings, ws, history=None):
+        seen["history"] = history
+        write_json(ws.sources, [{"scene_index": 1, "provider": "pexels", "video_id": "1"}])
+    monkeypatch.setattr(cli, "source_broll", broll)
+    monkeypatch.setattr(cli, "voiceover", lambda *a: None)
+    monkeypatch.setattr(cli, "transcribe", lambda *a: None)
+
+    def render(script, settings, ws, output_dir, *args):
+        output_dir.mkdir()
+        ws.output_path(output_dir).touch()
+    monkeypatch.setattr(cli, "render_video", render)
+    history = tmp_path / "history.json"
+    write_json(history, {"v": 1, "items": [{"provider": "pexels", "video_id": "old",
+                                            "signature": None, "used_at": 1}]})
+
+    assert cli.main(["topic", "--history", str(history)], project_root=tmp_path) == 0
+    assert "history" in seen, "source_broll was never called"
+    assert [item["video_id"] for item in seen["history"].items] == ["old"]
 
 
 def _old_finished_workspace(root, topic="Old run"):

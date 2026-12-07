@@ -4,7 +4,7 @@ import {ActionError,ApiUnreachable} from "@/lib/api";
 
 const swrMock=vi.hoisted(()=>vi.fn());
 vi.mock("swr",()=>({default:swrMock}));
-vi.mock("next/navigation",()=>({usePathname:()=>"/"}));
+vi.mock("next/navigation",()=>({usePathname:()=>"/",useRouter:()=>({push:()=>{}})}));
 
 import {BackendBanner,Shell} from "@/components/shell";
 

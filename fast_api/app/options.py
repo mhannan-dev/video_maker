@@ -160,6 +160,7 @@ class OptionService:
                                          "en":settings.elevenlabs_model_id},
             "defaults":{"duration":settings.target_duration, "format":settings.video_format,
                         "effects_mode":settings.effects_mode,
+                        "frame_fit":settings.frame_fit,
                         "stock_search_mode":settings.stock_search_mode,
                         "visual_generation_mode":"off",
                         "language":settings.language, "voice":default_voice,

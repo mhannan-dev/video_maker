@@ -275,8 +275,9 @@ def test_standard_search_prefers_configured_photo_providers_before_open(monkeypa
                  fallback_photos=True, fallback_cards=False), set())
 
     assert result is pexels_photo
-    pixabay_photos.assert_not_called()
-    unsplash.assert_not_called()
+    # Keyed photo providers compete; the open archives are not searched while one answers.
+    pixabay_photos.assert_called_once()
+    unsplash.assert_called_once()
     commons_photos.assert_not_called()
     archive_photos.assert_not_called()
 

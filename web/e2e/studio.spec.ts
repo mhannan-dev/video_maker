@@ -59,6 +59,8 @@ test("create a video, finish all steps, play and download through the range prox
   await page.getByLabel(/Background music/).selectOption("none");
   await page.getByText("Advanced settings",{exact:true}).click();
   await page.getByLabel("Frame rate").selectOption("25");
+  // Exercise effects explicitly; the install's saved default may be off.
+  await page.getByLabel("Video effects").selectOption("subtle");
   await expect(page.getByLabel("Video effects")).toHaveValue("subtle");
   const created=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
@@ -95,6 +97,33 @@ test("create a video, finish all steps, play and download through the range prox
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
   await expect(page.getByRole("link",{name:/View clip/})).toHaveAttribute("rel","noopener");
   await page.screenshot({path:"test-results/studio-video.png",fullPage:true});
+});
+
+test("Edit & Regenerate creates a separate job and keeps the source available",async({page})=>{
+  await page.goto("/generate/video");
+  await page.getByLabel(/What's your video about/).fill("Original topic for regeneration");
+  await page.getByRole("radio",{name:/10\s*sec/}).check();
+  await page.getByLabel(/Background music/).selectOption("none");
+  const firstCreated=page.waitForResponse(response=>response.url().endsWith("/api/jobs")&&response.request().method()==="POST");
+  await page.getByRole("button",{name:"Create video"}).click();
+  const source=await (await firstCreated).json();
+  await expect(page).toHaveURL(new RegExp(`/jobs/${source.id}$`));
+  await expect(page.getByRole("link",{name:"Edit & Regenerate"})).toBeVisible();
+  await page.getByRole("link",{name:"Edit & Regenerate"}).click();
+  await expect(page).toHaveURL(new RegExp(`/generate/video\\?from=${source.id}$`));
+  await expect(page.getByLabel(/What's your video about/)).toHaveValue("Original topic for regeneration");
+  await expect(page.getByRole("button",{name:"Generate revised video"})).toBeVisible();
+  await page.getByLabel(/What's your video about/).fill("Edited regeneration topic");
+  const secondCreated=page.waitForResponse(response=>response.url().endsWith("/api/jobs")&&response.request().method()==="POST");
+  await page.getByRole("button",{name:"Generate revised video"}).click();
+  const revised=await (await secondCreated).json();
+  expect(revised.id).not.toBe(source.id);
+  expect(revised.topic).toBe("Edited regeneration topic");
+  await expect(page).toHaveURL(new RegExp(`/jobs/${revised.id}$`));
+  await expect(page.getByRole("link",{name:"Edit & Regenerate"})).toBeVisible();
+  await page.goto(`/jobs/${source.id}`);
+  await expect(page.getByRole("heading",{name:"Your story is ready"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Original topic for regeneration"})).toBeVisible();
 });
 
 test("a Bangla job keeps its language through the script and subtitle demo",async({page})=>{
@@ -170,12 +199,13 @@ test("new canvas selection reaches the payload, player and ratio label",async({p
 });
 
 test("provider switching is saved and the mobile form fits its viewport",async({page})=>{
-  await page.setViewportSize({width:390,height:844});
+  await page.setViewportSize({width:375,height:812});
   await page.goto("/");
   await page.getByRole("switch",{name:/Choose voice provider/}).check();
   await page.getByLabel("Voice provider",{exact:true}).selectOption("elevenlabs");
   await expect(page.getByLabel("Narration voice")).toHaveValue(/.+/);
   await page.getByLabel(/What's your video about/).fill("A tiny story about the ocean");
+  expect(await page.evaluate(()=>getComputedStyle(document.querySelector(".form-footer")!).position)).toBe("sticky");
   const response=page.waitForResponse(result=>result.url().endsWith("/api/jobs")&&result.request().method()==="POST");
   await page.getByRole("button",{name:"Create video"}).click();
   expect((await (await response).json()).options.tts_provider).toBe("elevenlabs");

@@ -101,15 +101,17 @@ def test_a_video_is_used_when_found(monkeypatch):
     searches = Searches(monkeypatch, {("video", "pexels", "chemical ripened mango"): [1]})
     found = broll.source_scene(SCENE, 1, Settings(**KEYS), set())
     assert (found.kind, found.video_id) == ("video", "1")
-    assert searches.calls == [("video", "pexels", "chemical ripened mango")]
+    # Every keyed video provider competes for the step (improve-stock-footage-relevance).
+    assert searches.calls == [("video", "pexels", "chemical ripened mango"),
+                              ("video", "pixabay", "chemical ripened mango")]
 
 
-def test_a_photo_is_used_before_the_broader_video_search(monkeypatch):
+def test_a_photo_is_used_before_the_head_noun_video_search(monkeypatch):
     searches = Searches(monkeypatch, {("photo", "pixabay", "chemical ripened mango"): [5],
-                                      ("video", "pexels", "chemical"): [6]})
+                                      ("video", "pexels", "mango"): [6]})
     found = broll.source_scene(SCENE, 1, Settings(**KEYS), set())
     assert (found.kind, found.provider, found.video_id) == ("photo", "pixabay", "5")
-    assert ("video", "pexels", "chemical") not in searches.calls
+    assert ("video", "pexels", "mango") not in searches.calls
 
 
 def test_a_text_card_is_the_last_resort_and_never_searches_the_generic_keyword(monkeypatch, caplog):
@@ -121,10 +123,10 @@ def test_a_text_card_is_the_last_resort_and_never_searches_the_generic_keyword(m
     assert [(kind, query) for kind, _, query in searches.calls] == [
         ("video", "chemical ripened mango"), ("video", "chemical ripened mango"),
         ("photo", "chemical ripened mango"), ("photo", "chemical ripened mango"), ("photo", "chemical ripened mango"),
-        ("video", "chemical"), ("video", "chemical"),
-        ("photo", "chemical"), ("photo", "chemical"), ("photo", "chemical")]
+        ("video", "mango"), ("video", "mango"),
+        ("photo", "mango"), ("photo", "mango"), ("photo", "mango")]
     assert all(query != "nature" for _, _, query in searches.calls)
-    assert 'Scene 4: no video or photo for "chemical ripened mango", "chemical"; using a text card' in caplog.messages
+    assert 'Scene 4: no video or photo for "chemical ripened mango", "mango"; using a text card' in caplog.messages
 
 
 def test_with_cards_off_the_generic_keyword_is_searched_then_it_fails(monkeypatch):
@@ -136,7 +138,7 @@ def test_with_cards_off_the_generic_keyword_is_searched_then_it_fails(monkeypatc
 
 def test_only_used_visuals_left_gives_a_card_and_never_reuses(monkeypatch):
     Searches(monkeypatch, {(kind, "pexels", query): [1] for kind in ("video", "photo")
-                           for query in ("chemical ripened mango", "chemical")})
+                           for query in ("chemical ripened mango", "mango")})
     found = broll.source_scene(SCENE, 1, Settings(pexels_api_key="p"), {("pexels", "1")})
     assert found.kind == "card"
 
@@ -147,7 +149,7 @@ def test_both_settings_off_searches_videos_only_and_fails(monkeypatch):
         broll.source_scene(SCENE, 1, Settings(pexels_api_key="p", fallback_photos=False, fallback_cards=False),
                            set())
     assert {kind for kind, _, _ in searches.calls} == {"video"}
-    assert [query for _, _, query in searches.calls] == ["chemical ripened mango", "chemical", "nature"]
+    assert [query for _, _, query in searches.calls] == ["chemical ripened mango", "mango", "nature"]
 
 
 def test_single_word_keyword_is_searched_once_per_kind(monkeypatch):
