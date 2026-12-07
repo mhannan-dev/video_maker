@@ -11,6 +11,17 @@
 - [x] 2.1 Run `npm test`, `npm run lint`, and `npm run build` from `web/`; verify all guide and existing web checks pass.
 - [x] 2.2 Run `npx playwright test` from `web/` and `openspec validate add-bilingual-video-creation-guide --strict`; verify navigation, guide display, responsive behavior and change validity.
 
+## 3. Worked-example patch
+
+- [x] 3.1 Add an accurate zinc-script walkthrough with settings, selectable sample, scene keywords, ElevenLabs and existing-MP3 paths, length and visual fallback explanations; verify focused guide tests, lint, TypeScript and production build pass.
+- [x] 3.2 Verify the worked example at desktop and 375 px with the existing guide browser flow, including no page overflow or job submission; validate this change strictly.
+
+Verification (2026-12-07): guide Vitest 4/4, guide Playwright 2/2 (1440 px and
+375 px, no page overflow or job mutations), TypeScript and production build passed.
+Lint has zero errors and one existing `web/lib/api.ts` navigation warning. Strict
+OpenSpec validation and `git diff --check` passed. Browser tests use isolated
+ports 19425/14404 and an offline fixture; no live provider request was made.
+
 ## Workflow follow-up
 
 - Do not archive this change unless the user asks.

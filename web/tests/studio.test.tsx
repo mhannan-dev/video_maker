@@ -898,6 +898,28 @@ test("a stored draft restores the topic and chosen options",async()=>{
   expect(screen.getByLabelText("Footage fit")).toHaveValue("crop");
 });
 
+test("a stale stored draft falls back to values the studio still offers",async()=>{
+  writeDraft({version:DRAFT_VERSION,topic:"Old idea",language:"bn",provider:"edge",chooseProvider:false,voiceoverEnabled:true,stockSearchMode:"standard",visualGenerationMode:"off",duration:45,format:"vertical",resolution:"720p",effectsMode:"off",frameRate:25,frameFit:"crop",voice:"removed-voice",bgm:"deleted-track.mp3",subtitlesEnabled:false,subtitleStyle:"outline",subtitlePosition:"bottom",subtitleSize:"medium",subtitleColor:"white",subtitleHighlightColor:"yellow",subtitleWords:3,burnSubtitles:false,presetId:"no-such-preset"});
+  render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
+  await waitFor(()=>expect(screen.getByLabelText(/What's your video about/)).toHaveValue("Old idea"));
+  expect(screen.getByRole("radio",{name:/15\s*sec/})).toBeChecked();
+  expect(screen.getByLabelText(/Background music/)).toHaveValue("random");
+  expect(screen.getByLabelText("Narration voice")).toHaveValue("bn-BD-NabanitaNeural");
+  expect(screen.getByRole("radio",{name:/^Vertical/})).toBeChecked();
+});
+
+test("Edit & Regenerate resets to the saved inputs and keeps the new-video draft",()=>{
+  writeDraft({version:DRAFT_VERSION,topic:"Unsent new idea",language:"bn",provider:"edge",chooseProvider:false,voiceoverEnabled:true,stockSearchMode:"standard",visualGenerationMode:"off",duration:15,format:"landscape",resolution:"1080p",effectsMode:"subtle",frameRate:30,frameFit:"auto",voice:"bn-BD-NabanitaNeural",bgm:"random",subtitlesEnabled:false,subtitleStyle:"outline",subtitlePosition:"bottom",subtitleSize:"medium",subtitleColor:"white",subtitleHighlightColor:"yellow",subtitleWords:3,burnSubtitles:false,presetId:null});
+  const initialJob={source_job_id:base.id,topic:"Saved topic",options:{duration:10,format:"vertical" as const,language:"bn" as const,bgm:"none"},script:null,script_mode:"none" as const,custom_media:{voice_recording:false,scene_clips:[],scene_clip_count:0}};
+  render(<NewVideoForm options={options} status={[]} initialJob={initialJob} onCreated={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Edited topic"}});
+  fireEvent.click(screen.getByRole("radio",{name:/20\s*sec/}));
+  fireEvent.click(screen.getByRole("button",{name:"Reset to saved inputs"}));
+  expect(screen.getByLabelText(/What's your video about/)).toHaveValue("Saved topic");
+  expect(screen.getByRole("radio",{name:/10\s*sec/})).toBeChecked();
+  expect(localStorage.getItem(DRAFT_STORAGE_KEY)).toContain("Unsent new idea");
+});
+
 test("Start over clears the fields and the stored draft",()=>{
   render(<NewVideoForm options={options} status={[]} onCreated={vi.fn()}/>);
   fireEvent.change(screen.getByLabelText(/What's your video about/),{target:{value:"Temporary idea"}});

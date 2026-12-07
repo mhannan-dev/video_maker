@@ -109,6 +109,32 @@ function focusFirstError(errors: Record<string, string>) {
   if (typeof document !== "undefined") document.getElementById("create-form")?.focus();
 }
 
+/** Keep only stored values the studio still offers; anything stale falls back to the default.
+ * A draft can outlive a deleted music file, a removed voice or a changed duration limit. */
+function fitDraftToOptions(stored: StoredDraft, fallback: StoredDraft, options: StudioOptions): StoredDraft {
+  const has = <T,>(items: readonly T[] | undefined, value: T) => !!items && items.includes(value);
+  const language = options.languages.some(item => item.code === stored.language) ? stored.language : fallback.language;
+  const provider = options.tts_providers.find(item => item.id === stored.provider) ? stored.provider : fallback.provider;
+  const providerInfo = options.tts_providers.find(item => item.id === provider) ?? options.tts_providers[0];
+  const voiceOk = !!providerInfo?.voices.some(item => item.voice_id === stored.voice &&
+    (item.languages === null || item.languages.includes(language) || item.languages.includes("multilingual")));
+  const voice = voiceOk ? stored.voice : (providerInfo?.default_voices[language] ?? providerInfo?.default_voice ?? fallback.voice);
+  const bgmOk = stored.bgm === "random" || stored.bgm === "none" || has(options.bgm_files, stored.bgm) ||
+    !!options.bgm_metadata?.some(track => track.filename === stored.bgm);
+  const effects = options.effects_presets ?? [{ value: "off" }, { value: "subtle" }];
+  return {
+    ...stored,
+    language, provider, voice,
+    bgm: bgmOk ? stored.bgm : fallback.bgm,
+    duration: has(options.duration_presets, stored.duration) ? stored.duration : fallback.duration,
+    format: canvasFormats(options.format_presets).some(item => item.value === stored.format) ? stored.format : fallback.format,
+    resolution: options.resolution_presets.some(item => item.value === stored.resolution) ? stored.resolution : fallback.resolution,
+    frameRate: options.frame_rate_presets.some(item => item.value === stored.frameRate) ? stored.frameRate : fallback.frameRate,
+    effectsMode: effects.some(item => item.value === stored.effectsMode) ? stored.effectsMode : fallback.effectsMode,
+    presetId: stored.presetId && STUDIO_PRESETS.some(preset => preset.id === stored.presetId) ? stored.presetId : null,
+  };
+}
+
 const FORM_STEPS = [
   { id: "idea", number: "01", label: "Idea" },
   { id: "look", number: "02", label: "Look and sound" },
@@ -251,7 +277,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null, ini
     subtitleWords: saved?.subtitle_words ?? captionDefaults.words,
     burnSubtitles: saved?.burn_subtitles ?? captionDefaults.burn,
   };
-  const startState = useRef({ job: initialJob, fallback: initialDraft });
+  const startState = useRef({ job: initialJob, fallback: initialDraft, options });
 
   const [provider, setProvider] = useState<TTSProvider>(initialDraft.provider);
   const [language, setLanguage] = useState<LanguageCode>(initialDraft.language);
@@ -316,7 +342,8 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null, ini
   useEffect(() => {
     const first = startState.current;
     if (!first.job) {
-      const stored = readDraft(first.fallback);
+      const read = readDraft(first.fallback);
+      const stored = read ? fitDraftToOptions(read, first.fallback, first.options) : null;
       if (stored) {
         setTopic(stored.topic);
         setLanguage(stored.language);
@@ -429,38 +456,44 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null, ini
     if (!enabled) setSubtitlesEnabled(false);
   }
   function startOver() {
-    clearDraft();
+    // Editing a saved job resets to its saved inputs; a new video resets to the studio defaults.
+    // Only a new video owns the stored draft, so regeneration never clears it.
+    const base = initialJob ? initialDraft : studioDefaults;
+    if (!initialJob) clearDraft();
     skipSave.current = true;
-    setTopic(studioDefaults.topic);
-    setLanguage(studioDefaults.language);
-    setProvider(studioDefaults.provider);
-    setChooseProvider(studioDefaults.chooseProvider);
-    setVoiceoverEnabled(studioDefaults.voiceoverEnabled);
-    setStockSearchMode(studioDefaults.stockSearchMode);
-    setVisualGenerationMode(studioDefaults.visualGenerationMode);
-    setDuration(studioDefaults.duration);
-    setFormat(studioDefaults.format);
-    setResolution(studioDefaults.resolution);
-    setEffectsMode(studioDefaults.effectsMode);
-    setFrameRate(studioDefaults.frameRate);
-    setFrameFit(studioDefaults.frameFit);
-    setVoice(studioDefaults.voice);
-    setBgm(studioDefaults.bgm);
-    setSubtitlesEnabled(studioDefaults.subtitlesEnabled);
-    setSubtitleStyle(studioDefaults.subtitleStyle);
-    setSubtitlePosition(studioDefaults.subtitlePosition);
-    setSubtitleSize(studioDefaults.subtitleSize);
-    setSubtitleColor(studioDefaults.subtitleColor);
-    setSubtitleHighlightColor(studioDefaults.subtitleHighlightColor);
-    setSubtitleWords(studioDefaults.subtitleWords);
-    setBurnSubtitles(studioDefaults.burnSubtitles);
-    setPresetId(studioDefaults.presetId);
+    // Uploads exist on the server; drop them like the assistant hand-off does.
+    for (const id of [ownMedia.voiceUploadId, ...Object.values(ownMedia.clips).map(clip => clip.uploadId)]) if (id) void deleteUpload(id).catch(() => undefined);
+    setOwnMedia(EMPTY_OWN_MEDIA);
+    setTopic(base.topic);
+    setLanguage(base.language);
+    setProvider(base.provider);
+    setChooseProvider(base.chooseProvider);
+    setVoiceoverEnabled(base.voiceoverEnabled);
+    setStockSearchMode(base.stockSearchMode);
+    setVisualGenerationMode(base.visualGenerationMode);
+    setDuration(base.duration);
+    setFormat(base.format);
+    setResolution(base.resolution);
+    setEffectsMode(base.effectsMode);
+    setFrameRate(base.frameRate);
+    setFrameFit(base.frameFit);
+    setVoice(base.voice);
+    setBgm(base.bgm);
+    setSubtitlesEnabled(base.subtitlesEnabled);
+    setSubtitleStyle(base.subtitleStyle);
+    setSubtitlePosition(base.subtitlePosition);
+    setSubtitleSize(base.subtitleSize);
+    setSubtitleColor(base.subtitleColor);
+    setSubtitleHighlightColor(base.subtitleHighlightColor);
+    setSubtitleWords(base.subtitleWords);
+    setBurnSubtitles(base.burnSubtitles);
+    setPresetId(base.presetId);
     setAdvancedOpen(false);
-    setDraft(null);
+    setDraft(initialJob?.script_mode === "review" ? initialJob.script : null);
     setDraftHints([]);
     setErrors({});
     setImportedTracks(options.bgm_metadata || []);
-    setCreatorScript(null);
+    setCreatorScript(initialJob?.script_mode === "creator" ? initialJob.script : null);
     setAssistantScript(undefined);setAssistantNotice("");
     setResetToken(token => token + 1);
   }
@@ -505,7 +538,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null, ini
     };
     try {
       const job = await api<Job>("/jobs", { method: "POST", body: JSON.stringify(body) });
-      clearDraft();
+      if (!initialJob) clearDraft();
       skipSave.current = true;
       onCreated(job);
     } catch (error) {
@@ -522,7 +555,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null, ini
   const voiceLabel = recordingInUse || !narrationEnabled ? (recordingInUse ? "Your recording" : "None") : (selected.voices.find(item => item.voice_id === voice)?.label ?? voice);
   const musicLabel = bgm === "random" ? "Random" : bgm === "none" ? "None" : (selectedMusic?.title || bgm);
   const summaryParts: SummaryPart[] = [
-    { name: `Change duration: ${duration} seconds`, text: `${duration} s`, target: "duration" },
+    { name: `Change duration: ${duration} seconds`, text: `${duration} s`, target: (hasOwnScript || reviewing) && !initialJob ? (hasOwnScript ? "own-media" : "draft-title") : "duration" },
     { name: `Change canvas: ${canvasRatio(format)}`, text: canvasRatio(format), target: "format" },
     { name: `Change language: ${languageName(language)}`, text: languageName(language), target: "video-language" },
     { name: `Change voice: ${voiceLabel}`, text: `Voice: ${voiceLabel}`, target: recordingInUse || !narrationEnabled ? "voiceover" : "voice" },
@@ -632,7 +665,7 @@ export function NewVideoForm({ options, status, onCreated, latestJob = null, ini
           <span className="form-footer-note"><Icon name="info" size={14} />Your finished video stays local.</span>
         </div>
         <div className="form-footer-actions">
-          <button className="secondary" type="button" onClick={startOver}>Start over</button>
+          <button className="secondary" type="button" onClick={startOver}>{initialJob ? "Reset to saved inputs" : "Start over"}</button>
           <button className="primary" type="submit" disabled={busy || disabledReasons.length > 0}>{busy ? "Creating your project…" : initialJob ? "Generate revised video" : "Create video"}<Icon name="arrow" size={16} /></button>
         </div>
       </div>

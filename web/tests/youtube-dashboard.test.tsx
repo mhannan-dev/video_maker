@@ -1,4 +1,4 @@
-import {fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {beforeEach,expect,test,vi} from "vitest";
 import type {ProductionProject,YouTubeConnection,YouTubeStats,YouTubeVideosResult} from "@/lib/types";
 import * as client from "@/lib/api";
@@ -94,4 +94,30 @@ test("creator can explicitly choose public visibility",async()=>{
   fireEvent.click(screen.getByRole("button",{name:"Upload video"}));
   await waitFor(()=>expect(upload).toHaveBeenCalled());
   expect(upload.mock.calls[0][1].privacy_status).toBe("public");
+});
+
+test("project card shows the publishing plan and the voiceover script",()=>{
+  const reel:ProductionProject={...project,sheet:{...project.sheet,publish_title:"How a product crosses the world",platforms:["facebook","instagram"],video_type:"reel",voiceover_provider:"elevenlabs",voiceover_script:"Every product you own\ncrossed an ocean.",meta_tags:["supply chain","logistics"]}};
+  render(<ProjectCard project={reel} onUpdate={vi.fn()}/>);
+  const publishing=within(screen.getByRole("region",{name:"Publishing"}));
+  expect(publishing.getByText("How a product crosses the world")).toBeInTheDocument();
+  expect(publishing.getByText("Facebook · Instagram")).toBeInTheDocument();
+  expect(publishing.getByText("Reel · Vertical 9:16")).toBeInTheDocument();
+  expect(publishing.getByText(/ElevenLabs/)).toBeInTheDocument();
+  expect(publishing.getByText("supply chain, logistics")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Open script"}));
+  const teleprompter=within(screen.getByRole("region",{name:"Teleprompter script"}));
+  expect(teleprompter.getByText("Voiceover script")).toBeInTheDocument();
+  expect(teleprompter.getByText(/Every product you own/)).toBeInTheDocument();
+});
+
+test("an older project without publishing fields shows the defaults",()=>{
+  render(<ProjectCard project={project} onUpdate={vi.fn()}/>);
+  const publishing=within(screen.getByRole("region",{name:"Publishing"}));
+  expect(publishing.getByText("Supply chains explained")).toBeInTheDocument();
+  expect(publishing.getByText("YouTube")).toBeInTheDocument();
+  expect(publishing.getByText("Short · Vertical 9:16")).toBeInTheDocument();
+  expect(publishing.getByText("Not chosen")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Open script"}));
+  expect(screen.queryByText("Voiceover script")).not.toBeInTheDocument();
 });

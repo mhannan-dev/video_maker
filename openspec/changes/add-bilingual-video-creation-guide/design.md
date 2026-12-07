@@ -46,9 +46,9 @@ Author a short, numbered workflow in the page itself. Each step pairs an English
 with a Bangla explanation in the same instruction; do not make separate English/Bangla columns
 or a language toggle. Keep exact UI labels in English so users can locate the corresponding
 controls. Explain that entering a topic automatically produces the script, narration, and stock
-B-roll. For user-provided media, document only the supported `Use YouTube Audio Library music`
-flow: select an MP3, enter the track details and required attribution, then use `Import and select
-track`. Do not suggest users can enter a custom script or upload video clips. Continue through
+B-roll. Document the supported `Your own media` script, recording and scene-clip inputs, plus
+`Use YouTube Audio Library music`: select an MP3, enter track details and attribution, then
+use `Import and select track`. Continue through
 video settings, creation, progress, and opening or downloading the finished job.
 
 A dynamic help service or generalized localization framework was rejected: the guide has one
@@ -61,6 +61,16 @@ Limit sidebar changes to the navigation list and route-active state. Keep the ex
 aside and workflow content intact; the in-flight `add-sidebar-video-player` change owns that
 creation-page preview area. Likewise, this guide's code-switching is UI copy only and does not
 implement or modify the generated-video language behavior in `add-bilingual-language-support`.
+
+### Worked own-script example (December 2026 patch)
+
+Place a static, selectable zinc narration and field/value table before the general steps.
+Explain `Idea`, `Look and sound`, `Extras`, script splitting, English keywords and optional
+scene clips. Separate ElevenLabs API voice generation from uploading an existing ElevenLabs
+MP3, whose voice replaces generated TTS. Explain narration-based length and stock-first AI
+fallback without promising an entirely generated film. Use a short factual food-source example
+with a linked NIH source, avoiding unverified diagnosis or treatment claims. Tables/pre text
+must wrap at 375 px, and reading the guide must remain free of forms and API mutations.
 
 ## Risks / Trade-offs
 

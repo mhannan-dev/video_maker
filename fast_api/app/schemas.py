@@ -124,6 +124,36 @@ class ScriptQualityCheck(CreatorScript):
     language: Literal["bn", "en"]
 
 
+PublishPlatform = Literal["youtube", "facebook", "instagram"]
+PublishVideoType = Literal["reel", "short", "long"]
+VoiceoverProvider = Literal["elevenlabs", "edge", "own_recording"]
+_PLATFORM_ALIASES = {"yt": "youtube", "fb": "facebook", "ig": "instagram", "insta": "instagram"}
+_VIDEO_TYPE_ALIASES = {"reels": "reel", "shorts": "short", "long video": "long", "long-form": "long",
+                       "long form": "long", "longform": "long", "long-video": "long"}
+_VOICEOVER_ALIASES = {"eleven labs": "elevenlabs", "eleven_labs": "elevenlabs", "11labs": "elevenlabs",
+                      "11 labs": "elevenlabs", "edge tts": "edge", "microsoft edge": "edge",
+                      "my voice": "own_recording", "own voice": "own_recording",
+                      "own recording": "own_recording", "recording": "own_recording"}
+META_TAGS_TOTAL_LIMIT = 500  # YouTube's limit for all tags joined by commas
+
+
+def _code(value, aliases):
+    """Lower-case a friendly word and map it to its code; other values pass through for validation."""
+    if not isinstance(value, str):
+        return value
+    word = " ".join(value.strip().casefold().split())
+    return aliases.get(word, word)
+
+
+def _unique(values, key=lambda item: item):
+    seen, result = set(), []
+    for item in values:
+        if key(item) not in seen:
+            seen.add(key(item))
+            result.append(item)
+    return result
+
+
 class ProductionSheet(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     title_options: list[str] = Field(min_length=1, max_length=10)
@@ -134,6 +164,57 @@ class ProductionSheet(BaseModel):
     description: str = Field(default="", max_length=5000)
     hashtags: list[str] | str = Field(default_factory=list, max_length=30)
     cta: str = Field(default="", max_length=1000)
+    # Publishing plan (extend-production-sheet-publishing); all optional so older sheets stay valid.
+    publish_title: str | None = Field(default=None, min_length=1, max_length=100)
+    platforms: list[PublishPlatform] = Field(default_factory=lambda: ["youtube"], min_length=1, max_length=3)
+    video_type: PublishVideoType = "short"
+    voiceover_provider: VoiceoverProvider | None = None
+    voiceover_script: str = Field(default="", max_length=8000)
+    meta_tags: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator("publish_title", mode="before")
+    @classmethod
+    def empty_title_is_none(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("platforms", mode="before")
+    @classmethod
+    def normalize_platforms(cls, value):
+        if isinstance(value, str):
+            value = [item for item in value.replace(";", ",").split(",") if item.strip()]
+        if isinstance(value, list):
+            return _unique([_code(item, _PLATFORM_ALIASES) for item in value])
+        return value
+
+    @field_validator("video_type", mode="before")
+    @classmethod
+    def normalize_video_type(cls, value):
+        return _code(value, _VIDEO_TYPE_ALIASES)
+
+    @field_validator("voiceover_provider", mode="before")
+    @classmethod
+    def normalize_provider(cls, value):
+        if isinstance(value, str):
+            return _code(value, _VOICEOVER_ALIASES) if value.strip() else None
+        return value
+
+    @field_validator("meta_tags", mode="before")
+    @classmethod
+    def split_meta_tags(cls, value):
+        # Tags may contain spaces ("supply chain"), so a string splits on commas only.
+        if isinstance(value, str):
+            return [item for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("meta_tags")
+    @classmethod
+    def check_meta_tags(cls, values):
+        cleaned = _unique([" ".join(item.split()) for item in values], key=str.casefold)
+        if any(not item or len(item) > 100 for item in cleaned):
+            raise ValueError("Each meta tag must be 1–100 characters")
+        if len(",".join(cleaned)) > META_TAGS_TOTAL_LIMIT:
+            raise ValueError(f"Meta tags must total at most {META_TAGS_TOTAL_LIMIT} characters")
+        return cleaned
 
     @field_validator("title_options")
     @classmethod

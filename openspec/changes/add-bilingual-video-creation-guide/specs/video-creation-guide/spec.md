@@ -53,3 +53,14 @@ Reading the guide SHALL NOT create or modify a video job, change the selected vi
 #### Scenario: Browse the guide without creating a job
 - **WHEN** a creator opens and reads the guide
 - **THEN** no video job is submitted and the guide does not change the creator's video settings
+
+### Requirement: Worked script and ElevenLabs example
+The guide SHALL provide a selectable Bangla zinc-video sample, exact settings and scene keyword
+examples. It SHALL distinguish generating narration with ElevenLabs from uploading an existing
+MP3, explain narration-based duration, optional creator clips and configured stock-first AI
+fallback. The example SHALL remain readable without horizontal page overflow at 375 px.
+
+#### Scenario: Follow the worked example
+- **WHEN** a creator reads the zinc example
+- **THEN** they can find where to paste their script, split scenes, choose English visual keywords,
+  select ElevenLabs or upload their existing recording, and create the combined video

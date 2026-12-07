@@ -511,3 +511,6 @@
   .youtube-section-heading { align-items: flex-start; }
   .youtube-dashboard { gap: 24px; }
 }
+.youtube-publishing { margin-bottom: 12px; }
+.youtube-publishing h4 { grid-column: 1 / -1; margin: 0; }
+.youtube-voiceover-script { white-space: pre-wrap; margin: 0 0 12px; color: var(--ink); line-height: 1.6; }

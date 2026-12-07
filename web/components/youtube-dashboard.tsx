@@ -3,7 +3,11 @@ import {useState,useSyncExternalStore} from "react";
 import Image from "next/image";
 import useSWR from "swr";
 import {ActionError,beginYouTubeConnection,disconnectYouTube,productionProjects,updateProductionProject,youtubeConnection,youtubeStats,recentYouTubeVideos} from "@/lib/api";
-import type {ProductionProject,YouTubeConnection,YouTubeStats,YouTubeVideosResult} from "@/lib/types";
+import type {ProductionProject,PublishPlatform,PublishVideoType,SheetVoiceoverProvider,YouTubeConnection,YouTubeStats,YouTubeVideosResult} from "@/lib/types";
+
+const PLATFORM_LABELS:Record<PublishPlatform,string>={youtube:"YouTube",facebook:"Facebook",instagram:"Instagram"};
+const VIDEO_TYPE_LABELS:Record<PublishVideoType,string>={reel:"Reel · Vertical 9:16",short:"Short · Vertical 9:16",long:"Long video · Landscape 16:9"};
+const VOICEOVER_LABELS:Record<SheetVoiceoverProvider,string>={elevenlabs:"ElevenLabs",edge:"Microsoft Edge TTS",own_recording:"Your own recording"};
 import {JsonImporterModal} from "@/components/json-importer-modal";
 import {UploadForm} from "@/components/youtube-upload-form";
 import {Icon} from "@/components/shell";
@@ -21,12 +25,21 @@ export function ProjectCard({project,onUpdate}:{project:ProductionProject;onUpda
     finally{setBusy(false);}
   }
   const checked=new Set(project.checked_items);
+  // Older sheets have no publishing fields; show the same defaults the API now applies.
+  const sheet=project.sheet;
+  const workingTitle=project.selected_title||sheet.title_options[0];
+  const platforms=(sheet.platforms?.length?sheet.platforms:["youtube"] as PublishPlatform[]).map(item=>PLATFORM_LABELS[item]??item).join(" · ");
+  const videoType=VIDEO_TYPE_LABELS[sheet.video_type??"short"]??sheet.video_type;
+  const voiceover=sheet.voiceover_provider?VOICEOVER_LABELS[sheet.voiceover_provider]??sheet.voiceover_provider:"Not chosen";
+  const voiceoverScript=sheet.voiceover_script?.trim()??"";
+  const metaTags=sheet.meta_tags?.length?sheet.meta_tags.join(", "):"—";
   return <article className="panel youtube-project-card">
     <div className="youtube-section-heading"><div><p className="eyebrow">PRODUCTION PROJECT</p><h3>{project.selected_title||project.sheet.title_options[0]}</h3></div><button className="secondary" type="button" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?"Hide script":"Open script"}</button></div>
     <p className="youtube-hook">{project.sheet.hook}</p>
     <label className="field">Working title<select aria-label="Project title" value={project.selected_title||project.sheet.title_options[0]} disabled={busy} onChange={event=>void save({selected_title:event.target.value})}>{project.sheet.title_options.map(option=><option key={option} value={option}>{option}</option>)}</select></label>
-    {expanded&&<section className="youtube-teleprompter" aria-label="Teleprompter script"><h4>Script outline</h4><ol>{project.sheet.script_outline.map((line,index)=><li key={`${index}-${line}`}>{line}</li>)}</ol></section>}
+    {expanded&&<section className="youtube-teleprompter" aria-label="Teleprompter script">{voiceoverScript&&<><h4>Voiceover script</h4><p className="youtube-voiceover-script">{voiceoverScript}</p></>}<h4>Script outline</h4><ol>{project.sheet.script_outline.map((line,index)=><li key={`${index}-${line}`}>{line}</li>)}</ol></section>}
     <section className="youtube-checklist" aria-label="Visual editing checklist"><h4>Visual editing checklist</h4>{project.sheet.visual_editing_notes.length?project.sheet.visual_editing_notes.map((note,index)=><label className="youtube-check-item" key={`${index}-${note}`}><input type="checkbox" aria-label={note} checked={checked.has(index)} disabled={busy} onChange={event=>{const next=new Set(checked);if(event.target.checked)next.add(index);else next.delete(index);void save({checked_items:[...next].sort((a,b)=>a-b)});}}/><span>{note}</span></label>):<p className="field-hint">No visual editing notes were added.</p>}</section>
+    <section className="youtube-project-details youtube-publishing" aria-label="Publishing"><h4>Publishing</h4><p><strong>Publishing title</strong><span>{sheet.publish_title||workingTitle}</span></p><p><strong>Platforms</strong><span>{platforms}</span></p><p><strong>Video type</strong><span>{videoType}</span></p><p><strong>Voiceover</strong><span>{voiceover}{voiceoverScript?" · script ready (Open script)":""}</span></p><p><strong>Meta tags</strong><span>{metaTags}</span></p></section>
     <div className="youtube-project-details"><p><strong>Thumbnail idea</strong><span>{project.sheet.thumbnail_idea}</span></p><p><strong>Description</strong><span>{project.sheet.description||"—"}</span></p><p><strong>Hashtags</strong><span>{project.sheet.hashtags.map(tag=>`#${tag}`).join(" ")||"—"}</span></p><p><strong>Call to action</strong><span>{project.sheet.cta||"—"}</span></p></div>
     {error&&<p role="alert" className="error-text">{error}</p>}
   </article>;

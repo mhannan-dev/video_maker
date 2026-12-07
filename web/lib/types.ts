@@ -31,7 +31,11 @@ export interface ScriptHintsResult {hints:ScriptHint[]}
 export interface DraftScriptResult extends CreatorScript {hints:ScriptHint[]}
 export interface SplitScriptResult extends CreatorScript {fallback:boolean; hints:ScriptHint[]}
 export interface ScriptQualityCheckRequest extends CreatorScript {duration:number; language:LanguageCode}
-export interface ProductionSheet {title_options:string[]; hook:string; script_outline:string[]; visual_editing_notes:string[]; thumbnail_idea:string; description:string; hashtags:string[]; cta:string}
+export type PublishPlatform = "youtube"|"facebook"|"instagram";
+export type PublishVideoType = "reel"|"short"|"long";
+export type SheetVoiceoverProvider = "elevenlabs"|"edge"|"own_recording";
+/** Publishing fields are optional: projects saved before they existed have none of them. */
+export interface ProductionSheet {title_options:string[]; hook:string; script_outline:string[]; visual_editing_notes:string[]; thumbnail_idea:string; description:string; hashtags:string[]; cta:string; publish_title?:string|null; platforms?:PublishPlatform[]; video_type?:PublishVideoType; voiceover_provider?:SheetVoiceoverProvider|null; voiceover_script?:string; meta_tags?:string[]}
 export interface ProductionProject {id:string; sheet:ProductionSheet; selected_title:string|null; checked_items:number[]; created_at:string; updated_at:string}
 export interface ProductionProjectsResult {projects:ProductionProject[]}
 export interface ProductionProjectUpdate {selected_title?:string|null; checked_items?:number[]}

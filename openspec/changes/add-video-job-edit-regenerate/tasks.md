@@ -9,7 +9,7 @@
 - [x] 2.1 Add the terminal-job action and `/generate/video?from=<id>` prefill flow for topic, script, and supported settings; preserve script editing paths, disclose custom-media re-upload, and add Vitest coverage for the source loading and initialized form states.
 - [x] 2.2 Add an end-to-end test proving edits submit a distinct new job while the original remains available; document the behavior and custom-media re-upload requirement in `fast_api/README.md` and verify the documentation matches the UI.
 
-- [ ] 2.3 Add the Edit & Regenerate action to inactive rows of the Jobs list (not on queued or running rows); add Vitest coverage.
+- [x] 2.3 Add the Edit & Regenerate action to inactive rows of the Jobs list (not on queued or running rows); add Vitest coverage. Verified 2026-12-07: `npx vitest run tests/studio.test.tsx` 93 passed (new test "jobs list offers Edit & Regenerate on inactive rows only"); tsc and eslint clean.
 
 ## 3. Integration verification
 

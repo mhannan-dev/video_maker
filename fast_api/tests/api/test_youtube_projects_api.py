@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 import uuid
 
@@ -86,3 +87,67 @@ def test_projects_are_scoped_to_workspace(client, database_engine):
     assert client.patch(f"/api/projects/{project_id}", json={"checked_items": []}).status_code == 404
     with Session(database_engine) as session:
         assert session.scalar(select(ProductionProjectRecord).where(ProductionProjectRecord.id == project_id))
+
+
+# extend-production-sheet-publishing
+
+def test_sheet_with_publishing_fields_is_saved(client):
+    body = {**SHEET, "publish_title": "Supply chains in 60 seconds", "platforms": ["youtube", "instagram"],
+            "video_type": "reel", "voiceover_provider": "elevenlabs",
+            "voiceover_script": "Every product you own crossed an ocean.",
+            "meta_tags": ["supply chain", "logistics"]}
+    created = client.post("/api/projects", json=body)
+    assert created.status_code == 201, created.text
+    sheet = created.json()["sheet"]
+    assert sheet["publish_title"] == "Supply chains in 60 seconds"
+    assert sheet["platforms"] == ["youtube", "instagram"]
+    assert sheet["video_type"] == "reel"
+    assert sheet["voiceover_provider"] == "elevenlabs"
+    assert sheet["voiceover_script"] == "Every product you own crossed an ocean."
+    assert sheet["meta_tags"] == ["supply chain", "logistics"]
+    assert client.get("/api/projects").json()["projects"][0]["sheet"]["video_type"] == "reel"
+
+
+def test_older_sheet_gets_publishing_defaults(client):
+    sheet = client.post("/api/projects", json={**SHEET, "description": ""}).json()["sheet"]
+    assert sheet["platforms"] == ["youtube"]
+    assert sheet["video_type"] == "short"
+    assert sheet["publish_title"] is None
+    assert sheet["voiceover_provider"] is None
+    assert sheet["voiceover_script"] == ""
+    assert sheet["meta_tags"] == []
+    assert sheet["description"] == ""
+
+
+def test_friendly_publishing_words_are_normalized(client):
+    body = {**SHEET, "platforms": "YouTube, Instagram, youtube", "video_type": "Reels",
+            "voiceover_provider": "Eleven Labs", "meta_tags": "Supply Chain, logistics, supply chain",
+            "publish_title": "  "}
+    created = client.post("/api/projects", json=body)
+    assert created.status_code == 201, created.text
+    sheet = created.json()["sheet"]
+    assert sheet["platforms"] == ["youtube", "instagram"]
+    assert sheet["video_type"] == "reel"
+    assert sheet["voiceover_provider"] == "elevenlabs"
+    assert sheet["meta_tags"] == ["Supply Chain", "logistics"]
+    assert sheet["publish_title"] is None
+    for words, code in (("Shorts", "short"), ("long video", "long"), ("Long-form", "long")):
+        assert client.post("/api/projects", json={**SHEET, "video_type": words}).json()["sheet"]["video_type"] == code
+    for words, code in (("my voice", "own_recording"), ("11labs", "elevenlabs"), ("Edge", "edge")):
+        assert client.post("/api/projects", json={**SHEET, "voiceover_provider": words}).json()["sheet"]["voiceover_provider"] == code
+
+
+@pytest.mark.parametrize("field,value", [
+    ("platforms", ["tiktok"]),
+    ("platforms", []),
+    ("video_type", "story"),
+    ("voiceover_provider", "siri"),
+    ("publish_title", "x" * 101),
+    ("voiceover_script", "x" * 8001),
+    ("meta_tags", ["x" * 101]),
+    ("meta_tags", [f"tag number {index:02d}" for index in range(40)]),
+])
+def test_invalid_publishing_fields_are_rejected(client, field, value):
+    response = client.post("/api/projects", json={**SHEET, field: value})
+    assert response.status_code == 422, response.text
+    assert client.get("/api/projects").json()["projects"] == []

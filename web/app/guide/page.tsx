@@ -36,9 +36,66 @@ const STEPS:Step[]=[
    body:<>শেষ হলে project page-এই video play হয়। <UI>Download MP4</UI> দিয়ে video, আর subtitles থাকলে <UI>Download SRT</UI> দিয়ে caption file নিন। <UI>Quality checks</UI> দেখায় render ঠিক আছে কিনা, আর <UI>Behind the footage</UI>-এ প্রতিটি scene-এর source ও licence থাকে। পরে খুঁজতে <UI>History</UI>-তে যান; সর্বশেষ video <UI>Generate Video</UI> page-এর ডান দিকে <UI>YOUR LATEST VIDEO</UI>-তেও থাকে।</>},
 ];
 
+const ZINC_SCRIPT = `জিংক আমাদের শরীরের প্রয়োজনীয় একটি খনিজ।
+
+মাংস, মাছ, ডিম ও দুধে জিংক পাওয়া যায়। ডাল ও বাদামেও কিছু জিংক আছে।
+
+আজ খাবারের এই পরিচিত উৎসগুলো এক নজরে দেখে নিই।`;
+
+function ScriptExample(){
+  return <section className="panel guide-example" id="zinc-example" lang="bn" aria-labelledby="zinc-example-title">
+    <h2 id="zinc-example-title">উদাহরণ: জিংক script থেকে voiceover ও video</h2>
+    <p>নিজের লেখা narration থাকলে এই example follow করুন। নিচের ছোট sample-এর জায়গায় আপনার পুরো জিংক script-ও দিতে পারবেন। Guide থেকে text select করে copy করুন; এখানে কিছু লিখলে বা পড়লে video তৈরি হয় না।</p>
+    <h3>১. কোন section-এ কী দেবেন</h3>
+    <table className="guide-example-table">
+      <caption>Generate Video: কোথায় কী দেবেন</caption>
+      <thead><tr><th scope="col">কোথায়</th><th scope="col">Field / control</th><th scope="col">এই example-এ দিন</th></tr></thead>
+      <tbody>
+        <tr><td>Idea</td><td><UI>Video language</UI></td><td>Bangla</td></tr>
+        <tr><td>Look and sound</td><td><UI>Choose your canvas</UI></td><td>Vertical · 9:16, Shorts / Reels-এর জন্য</td></tr>
+        <tr><td>Look and sound</td><td><UI>Voiceover</UI></td><td>On</td></tr>
+        <tr><td>Look and sound</td><td><UI>Choose voice provider</UI> → <UI>Voice provider</UI></td><td>On → ElevenLabs</td></tr>
+        <tr><td>Look and sound</td><td><UI>Narration voice</UI></td><td>আপনার পছন্দের Bangla-supported voice</td></tr>
+        <tr><td>Look and sound</td><td><UI>Background music</UI></td><td>No music · Voiceover only, প্রথম preview-এর জন্য</td></tr>
+        <tr><td>Look and sound</td><td><UI>Subtitles</UI></td><td>On; video-তে লেখা চাইলে <UI>Burn into video</UI> On</td></tr>
+        <tr><td>Look and sound</td><td><UI>Video effects</UI></td><td>Subtle</td></tr>
+        <tr><td>Extras</td><td><UI>Your own media</UI> → <UI>Write your own script</UI></td><td>খুলুন → On; নিচের sample দিন <UI>Your script</UI>-এ</td></tr>
+      </tbody>
+    </table>
+    <p>Topic দিয়ে নতুন script বানাতে হলে <UI>What&apos;s your video about?</UI>-এ যেমন লিখবেন: “জিংক আছে এমন পরিচিত খাবার নিয়ে বাংলা ভিডিও”। নিজের exact narration ব্যবহার করতে পুরো লেখাটি <UI>Your script</UI>-এ দিন। Scene তৈরি হলে topic box লুকিয়ে যায়।</p>
+    <h3>২. Your script-এ paste করার sample</h3>
+    <pre className="guide-script-sample" aria-label="জিংক narration sample">{ZINC_SCRIPT}</pre>
+    <p>শুধু যে কথাগুলো voice-এ পড়বে সেগুলো paste করুন। তারপর <UI>Split into scenes</UI> চাপুন। সর্বোচ্চ ৮,০০০ character দেওয়া যায়; split করার পর প্রতিটি scene-এর narration দেখে নিন। নমুনার খাবারের তথ্যের সূত্র: <a href="https://ods.od.nih.gov/factsheets/Zinc-consumer/">NIH — Zinc fact sheet</a>।</p>
+    <h3>৩. প্রতিটি scene-এর visual keyword ঠিক করুন</h3>
+    <p><UI>Scene 1 visual keyword</UI>, <UI>Scene 2 visual keyword</UI> এভাবে প্রতিটি narration-এর সঙ্গে মিলিয়ে English search phrase দিন। Split-এর ফলাফলে scene সংখ্যা আলাদা হতে পারে; নিচেরগুলো মিলিয়ে ব্যবহার করুন।</p>
+    <table className="guide-example-table">
+      <caption>Narration-এর সঙ্গে clip মিলানোর example</caption>
+      <thead><tr><th scope="col">কী বলছেন</th><th scope="col">Visual keyword</th><th scope="col">কী দেখাবেন</th></tr></thead>
+      <tbody>
+        <tr><td>শুরুর পরিচয়</td><td><code lang="en">healthy food ingredients</code></td><td>টেবিলে বিভিন্ন খাবার</td></tr>
+        <tr><td>মাংস ও মাছ</td><td><code lang="en">fish meat market</code></td><td>মাছ বা মাংসের close-up</td></tr>
+        <tr><td>ডিম ও দুধ</td><td><code lang="en">eggs milk breakfast</code></td><td>সকালের খাবার</td></tr>
+        <tr><td>ডাল ও বাদাম</td><td><code lang="en">lentils nuts bowls</code></td><td>বাটিতে ডাল ও বাদাম</td></tr>
+      </tbody>
+    </table>
+    <p>কোনো scene-এর exact clip আপনার কাছে থাকলে সেই scene-এর <UI>Add your clip for scene 1</UI> ধরনের field-এ MP4 / MOV / WebM দিন। শুধু narration রাখতে <UI>Keep clip sound for scene 1</UI> Off রাখুন। Clip খালি থাকলে studio ওই scene-এর visual খুঁজবে।</p>
+    <h3>৪. ElevenLabs voice-এর দুই পথ</h3>
+    <dl className="guide-voice-paths">
+      <dt>Studio থেকেই voice তৈরি</dt>
+      <dd>উপরের ElevenLabs settings রাখুন; <UI>Use my voice recording</UI> খালি রাখুন। <UI>Setup</UI>-এ ElevenLabs configured এবং server-এ Bangla-supported model থাকতে হবে। <UI>Create video</UI> দিলে script-এর narration থেকে voice তৈরি হবে।</dd>
+      <dt>ElevenLabs website-এ বানানো MP3 ব্যবহার</dt>
+      <dd>একই পুরো script দিয়ে ElevenLabs-এ voice generate করে যেমন <code lang="en">zinc-bangla.mp3</code> download করুন। Studio-তে scene split করার পরে <UI>Your own media</UI> → <UI>Use my voice recording</UI>-এ ওই file upload করুন। এতে আপনার MP3-ই narration হবে; studio আবার ElevenLabs voice তৈরি করবে না। Recording-এর সঙ্গে script-এর কথাগুলো মিলতে হবে।</dd>
+    </dl>
+    <h3>৫. Clips ও narration একসঙ্গে তৈরি করুন</h3>
+    <p><UI>Extras</UI> → <UI>Advanced settings</UI> → <UI>Stock video search</UI>-এ <UI>Standard search</UI> দিয়ে শুরু করুন। <UI>Unmatched scene visuals</UI>-এ stock footage, photos ও text cards রাখা যায়; configured Replicate provider থাকলে <UI>Generate an AI video when stock is unavailable</UI> বেছে নিতে পারেন। AI generation stock না পাওয়া scene-এ সীমিত সংখ্যায় fallback হিসেবে চলে এবং provider charge লাগতে পারে।</p>
+    <p>সব ঠিক হলে <UI>Create video</UI> চাপুন। Studio clips, narration, optional subtitles ও effects মিলিয়ে MP4 বানাবে। নিজের script বা recording থাকলে <UI>Video length</UI> দেখাবে “Set by your script” বা “Set by your recording”; দীর্ঘ script-কে ২০ second-এ ধরানোর প্রয়োজন নেই। শেষ হলে project page-এ preview দেখে <UI>Download MP4</UI> নিন।</p>
+  </section>;
+}
+
 export default function VideoGuide(){
   return <>
     <Intro eyebrow="VIDEO GUIDE" title="একটা topic থেকে পুরো video" description="Step by step guide: কোন control কোথায়, আর কী করে। Control-এর নাম English-এ রাখা হয়েছে, যাতে screen-এ সহজে খুঁজে পান।"/>
+    <ScriptExample/>
     <div className="guide-layout" lang="bn">
       <section className="panel guide-steps" aria-labelledby="guide-steps-title">
         <div className="panel-heading"><div><h2 id="guide-steps-title">Video বানানোর ধাপ</h2><p>প্রতিটি ধাপ একটাই কাজ; উপর থেকে নিচে follow করুন।</p></div></div>

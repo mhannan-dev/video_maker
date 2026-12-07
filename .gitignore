@@ -41,6 +41,12 @@ assets/temp/*
 !assets/temp/.gitkeep
 assets/bgm/*
 !assets/bgm/.gitkeep
+# Footage and photo libraries: large and often personal. Only the small metadata JSON is tracked.
+assets/free-stock-video/*
+!assets/free-stock-video/*.json
+assets/free-stock-image/*
+!assets/free-stock-image/*.json
+assets/**/*.pdf
 output/*
 !output/.gitkeep
 

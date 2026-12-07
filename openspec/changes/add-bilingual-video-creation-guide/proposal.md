@@ -15,7 +15,9 @@ the language of generated videos.
   and stock B-roll, then cover video settings, creating a job, following progress, and finding the
   finished video.
 - Show how to import supported background music from YouTube Audio Library and include required
-  attribution. Clarify that custom scripts and video clips cannot currently be uploaded.
+  attribution. Explain the now-supported own-script, voice-recording and scene-clip workflow.
+- Add a worked zinc-video example with exact field/value pairs, selectable narration, scene
+  keywords, ElevenLabs generation and an alternative existing-MP3 upload path.
 - Keep the guide responsive and accessible, and preserve the existing creation-sidebar player
   and workflow layout.
 - Change `web/` only. Do not change generated narration language, APIs, job behavior, or add a

@@ -6,7 +6,7 @@ test.beforeEach(async({page})=>{
   await expect(page.getByRole("button",{name:"Create video"})).toBeVisible();
 });
 
-for(const viewport of [{name:"desktop",width:1440,height:900},{name:"mobile",width:390,height:844}]){
+for(const viewport of [{name:"desktop",width:1440,height:900},{name:"mobile",width:375,height:812}]){
   test(`the video guide opens by keyboard on ${viewport.name}, fits the screen and creates no job`,async({page})=>{
     await page.setViewportSize({width:viewport.width,height:viewport.height});
     const jobsBefore=(await (await page.request.get("/api/jobs")).json()).length;
@@ -21,6 +21,9 @@ for(const viewport of [{name:"desktop",width:1440,height:900},{name:"mobile",wid
     await expect(link).toHaveAttribute("aria-current","page");
     await expect(page.getByRole("heading",{level:1})).toContainText("topic");
     await expect(page.getByRole("heading",{name:"নিজের media"})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"উদাহরণ: জিংক script থেকে voiceover ও video"})).toBeVisible();
+    await expect(page.getByRole("table",{name:"Generate Video: কোথায় কী দেবেন"})).toBeVisible();
+    await expect(page.getByLabel("জিংক narration sample")).toContainText("জিংক আমাদের শরীরের প্রয়োজনীয় একটি খনিজ");
     await expect(page.getByText("Import and select track").first()).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     await page.screenshot({path:`test-results/guide-${viewport.name}.png`,fullPage:true});
