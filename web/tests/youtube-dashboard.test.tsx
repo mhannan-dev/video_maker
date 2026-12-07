@@ -46,16 +46,16 @@ test("dashboard invites an unconnected creator to connect a channel",()=>{
   expect(screen.getByText("Connect your channel to upload")).toBeInTheDocument();
 });
 
-test("JSON importer validates syntax and saves a production sheet",async()=>{
+test("JSON importer validates syntax and saves a video project",async()=>{
   const saved=vi.spyOn(client,"createProductionProject").mockResolvedValue(project);
   const created=vi.fn();
   render(<JsonImporterModal onClose={vi.fn()} onCreated={created}/>);
-  const input=screen.getByLabelText("Production sheet JSON");
+  const input=screen.getByLabelText("Video project JSON");
   fireEvent.change(input,{target:{value:"{"}});
-  fireEvent.click(screen.getByRole("button",{name:"Import production sheet"}));
+  fireEvent.click(screen.getByRole("button",{name:"Import video project"}));
   expect(await screen.findByText("Paste valid JSON before importing.")).toBeInTheDocument();
   fireEvent.change(input,{target:{value:JSON.stringify(project.sheet)}});
-  fireEvent.click(screen.getByRole("button",{name:"Import production sheet"}));
+  fireEvent.click(screen.getByRole("button",{name:"Import video project"}));
   await waitFor(()=>expect(saved).toHaveBeenCalledWith(project.sheet));
   expect(created).toHaveBeenCalledWith(project);
 });

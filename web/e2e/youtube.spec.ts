@@ -45,12 +45,12 @@ test("YouTube dashboard shows analytics and recent video performance",async({pag
   await expect(page.getByText(/refresh_token|access_token|client_secret/i)).toHaveCount(0);
 });
 
-test("production sheet, checklist and private upload work through the API proxy",async({page})=>{
+test("video project, checklist and private upload work through the API proxy",async({page})=>{
   await page.goto("/youtube");
-  await page.getByRole("button",{name:"Import JSON sheet"}).click();
-  await page.getByLabel("Production sheet JSON").fill(JSON.stringify(sheet));
+  await page.getByRole("button",{name:"Import JSON project"}).click();
+  await page.getByLabel("Video project JSON").fill(JSON.stringify(sheet));
   const imported=page.waitForResponse(response=>response.url().endsWith("/api/projects")&&response.request().method()==="POST");
-  await page.getByRole("button",{name:"Import production sheet"}).click();
+  await page.getByRole("button",{name:"Import video project"}).click();
   expect((await imported).status()).toBe(201);
   await expect(page.getByText("Supply chains explained").first()).toBeVisible();
   const importedCard=page.locator(".youtube-project-card").first();
